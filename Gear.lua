@@ -1,11 +1,13 @@
 local _, ns = ...
 
 local main, off, either = { 16 }, { 17 }, { 16, 17 }
+local trinkets = { 13, 14 }
+local GLADIATORS_DISTINCTION = 1458
 ns.locations = {
     INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 },
     INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 }, INVTYPE_WAIST = { 6 },
     INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 }, INVTYPE_WRIST = { 9 },
-    INVTYPE_HAND = { 10 }, INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 },
+    INVTYPE_HAND = { 10 }, INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = trinkets,
     INVTYPE_CLOAK = { 15 }, INVTYPE_WEAPONMAINHAND = main, INVTYPE_WEAPON = main,
     INVTYPE_2HWEAPON = main, INVTYPE_RANGED = main, INVTYPE_RANGEDRIGHT = main,
     INVTYPE_SHIELD = off, INVTYPE_HOLDABLE = off, INVTYPE_WEAPONOFFHAND = off,
@@ -61,8 +63,23 @@ local function weaponSlots(loc, subclass)
     return ns.locations[loc]
 end
 
+-- The individual craft and the base item can report different categories.
+-- Keep both so an embellishment never masks another unique-equipped limit.
+local function equipLimits(link)
+    local unique, _, limit, category = C_Item.GetItemUniquenessByID(link)
+    local group, maximum = C_Item.GetItemUniqueness(link)
+    if not category or category <= 0 then category = nil end
+    if not group or group <= 0 or not maximum or maximum <= 0 then group = nil end
+    if not category and not group and not unique then return end
+    local limits = {}
+    if category then limits[category] = math.max(1, limit or 1) end
+    if group then limits[group] = maximum end
+    if unique and not category then limits[link:match("item:%d+")] = 1 end
+    return limits
+end
+
 local function gear(link, levels)
-    local name, _, _, _, required, _, _, _, loc, _, _, classID, subclass, _, expansion = C_Item.GetItemInfo(link)
+    local name, _, _, _, required, _, _, _, loc, _, _, classID, subclass, _, expansion, setID = C_Item.GetItemInfo(link)
     if not name then return end
     local info = levels[link]
     if not info then
@@ -72,13 +89,11 @@ local function gear(link, levels)
         levels[link] = info
     end
     local slots, both = weaponSlots(loc, subclass)
-    local unique, _, limit, category = C_Item.GetItemUniquenessByID(link)
-    if category == 0 then category = nil end
     return {
         link = link, level = info.level, actual = info.actual, slots = slots, both = both,
+        distinction = slots == trinkets and setID == GLADIATORS_DISTINCTION,
         weapon = classID == Enum.ItemClass.Weapon, midnightPvP = info.pvp and expansion == (LE_EXPANSION_MIDNIGHT or 11),
-        required = required, unique = category or (unique and link:match("item:%d+")),
-        limit = math.max(1, limit or 1),
+        required = required, limits = equipLimits(link),
     }
 end
 
@@ -114,16 +129,26 @@ local function missingUpgrades(item, slot, checks, playerLevel)
     if #missing > 0 then return "Missing " .. table.concat(missing, " and ") end
 end
 
-local function allowed(item, target, worn)
+local function allowed(item, target, worn, partner)
     if target == 17 and worn[16] and worn[16].both then return false end
-    if not item.unique then return true end
-    local count = 0
-    for slot, other in pairs(worn) do
-        if slot ~= target and not (item.both and slot == 17) and other.unique == item.unique then
-            count = count + 1
+    if not item.limits then return true end
+    for category, limit in pairs(item.limits) do
+        local count = 0
+        if partner and partner.limits and partner.limits[category] then
+            count = 1
+            limit = math.min(limit, partner.limits[category])
         end
+        for slot, other in pairs(worn) do
+            local replaced = slot == target or (item.both and slot == 17)
+                or (partner and (slot == 13 or slot == 14))
+            if not replaced then
+                if not other.link then return false end -- unresolved item may share the limit
+                if other.limits and other.limits[category] then count = count + 1 end
+            end
+        end
+        if count >= limit then return false end
     end
-    return count < item.limit
+    return true
 end
 
 -- A ring, trinket or dual-wield weapon gets one destination: the weakest
@@ -149,6 +174,45 @@ local function compare(a, b)
     return a.link < b.link
 end
 
+-- Prefer an immediately usable pair. The two trinkets must be legal
+-- together, even when both are lower level than the current gear.
+local function completeSet(options, worn, ignored, results)
+    local needed = {}
+    for _, slot in ipairs(trinkets) do
+        if not worn[slot] or not worn[slot].distinction then
+            if ignored[slot] then return false end
+            needed[#needed + 1] = slot
+        end
+    end
+    if #needed == 0 or #options < #needed then return false end
+    table.sort(options, function(a, b)
+        if a.bank ~= b.bank then return b.bank end
+        return compare(a, b)
+    end)
+    local function recommend(item, slot)
+        item.slot, item.old = slot, worn[slot] and worn[slot].level or 0
+        item.forSet = true
+        results[#results + 1] = item
+    end
+    for _, first in ipairs(options) do
+        if allowed(first, needed[1], worn) then
+            if #needed == 1 then
+                recommend(first, needed[1])
+                return true
+            end
+            for _, second in ipairs(options) do
+                if first ~= second and allowed(second, needed[2], worn)
+                    and allowed(second, needed[2], worn, first) then
+                    recommend(first, needed[1])
+                    recommend(second, needed[2])
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 function ns.Scan(profile, levels)
     levels = levels or {}
     local worn, results, pending = {}, {}, false
@@ -166,6 +230,8 @@ function ns.Scan(profile, levels)
     local playerLevel = UnitLevel("player")
     local _, class, classID = UnitClass("player")
     local specID = ns.GetSpecID()
+    local options, alternatives = {}, {}
+    local activeSet = worn[13] and worn[13].distinction and worn[14] and worn[14].distinction
     local function consider(link, bag, slot)
         if not link then pending = true return end
         local id, _, _, loc, _, _, subclass = C_Item.GetItemInfoInstant(link)
@@ -179,13 +245,22 @@ function ns.Scan(profile, levels)
         -- active specialization, independently of loot spec and profile scope.
         if (slots == main or slots == off) and specID > 0
             and not C_Item.DoesItemContainSpec(link, classID, specID) then return end
-        chooseSlot(item, worn, profile.ignoredSlots)
-        if not item.slot then return end
+        if slots == trinkets then
+            if (worn[13] and not worn[13].link) or (worn[14] and not worn[14].link) then return end
+            if activeSet and not item.distinction then return end
+        else
+            chooseSlot(item, worn, profile.ignoredSlots)
+            if not item.slot then return end
+        end
         item.rank = statRank(link, profile)
         if not item.rank then pending = true return end
-        if item.rank < 0 then return end
         item.bag, item.index, item.bank = bag, slot, bag == nil
-        results[#results + 1] = item
+        if slots == trinkets then
+            if item.distinction and not activeSet then options[#options + 1] = item end
+            alternatives[#alternatives + 1] = item
+        elseif item.rank >= 0 then
+            results[#results + 1] = item
+        end
     end
 
     for bag = 0, NUM_BAG_SLOTS do
@@ -198,6 +273,12 @@ function ns.Scan(profile, levels)
     end
     for _, links in pairs(ns.GetDB().bank) do
         for _, link in ipairs(links) do consider(link) end
+    end
+    if #options == 0 or not completeSet(options, worn, profile.ignoredSlots, results) then
+        for _, item in ipairs(alternatives) do
+            chooseSlot(item, worn, profile.ignoredSlots)
+            if item.slot and item.rank >= 0 then results[#results + 1] = item end
+        end
     end
     table.sort(results, compare)
     -- Append equipped items after sorting so all reminders stay together.

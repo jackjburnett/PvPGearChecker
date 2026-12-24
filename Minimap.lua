@@ -1,4 +1,4 @@
-local _, ns = ...
+local addonName, ns = ...
 local button
 
 local function position(angle)
@@ -27,9 +27,15 @@ local function createButton()
     button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
     button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
     local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(20, 20)
+    icon:SetSize(24, 24)
     icon:SetPoint("CENTER")
-    icon:SetTexture("Interface\\Icons\\INV_Shield_06")
+    icon:SetTexture("Interface\\AddOns\\" .. addonName .. "\\Logo.tga", "CLAMP", "CLAMP")
+    -- Center the three lines of lettering and leave the signature outside the button.
+    icon:SetTexCoord(0, 1, -0.13, 0.83)
+    local mask = button:CreateMaskTexture()
+    mask:SetAllPoints(icon)
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    icon:AddMaskTexture(mask)
     local border = button:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")

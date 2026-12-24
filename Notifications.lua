@@ -10,6 +10,10 @@ local function detail(item)
     if item.missing then return labels[item.slot] .. "   " .. item.missing end
     local name = item.both and "Both hands" or labels[item.slot]
     local old = item.old > 0 and item.old or "Empty"
+    if item.forSet then
+        return name .. "   " .. old .. " > " .. item.level .. "   " ..
+            NORMAL_FONT_COLOR:WrapTextInColorCode("Gladiator's Distinction")
+    end
     return name .. "   " .. old .. "  >  " .. GREEN_FONT_COLOR:WrapTextInColorCode(tostring(item.level))
 end
 
@@ -64,7 +68,6 @@ local function draw(page)
     popup.page = page
     local start = (page - 1) * pageSize
     local hasChecks = items[#items].missing ~= nil
-    popup.TitleText:SetText(hasChecks and "PvP Gear Checker" or "PvP item level upgrades")
     popup.upgrades:Hide()
     popup.checks:Hide()
     local top = 32
@@ -105,6 +108,7 @@ end
 
 local function createPopup()
     popup = CreateFrame("Frame", "PvPGearCheckerPopup", UIParent, "BasicFrameTemplateWithInset")
+    popup.TitleText:SetText("PvP Gear Checker")
     popup:SetWidth(430)
     popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
     popup:SetFrameStrata("DIALOG")
@@ -115,7 +119,7 @@ local function createPopup()
     popup:SetScript("OnDragStart", popup.StartMoving)
     popup:SetScript("OnDragStop", popup.StopMovingOrSizing)
     popup.upgrades = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    popup.upgrades:SetText("PvP item level upgrades")
+    popup.upgrades:SetText("PvP gear upgrades")
     popup.checks = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     popup.checks:SetText("PvP enchants and gems")
     table.insert(UISpecialFrames, popup:GetName())
