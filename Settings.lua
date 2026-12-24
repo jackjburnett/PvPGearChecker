@@ -178,6 +178,10 @@ end
 
 local function buildPanel()
     label("PvP Gear Checker", 12, 10, "GameFontNormalLarge")
+    local minimap = checkbox("Minimap button", 178, 6, function(checked)
+        ns.GetProfile().showMinimap = checked
+        ns.UpdateMinimap()
+    end)
     label("Show upgrades in", 12, 46, "GameFontHighlight")
     local mode = dropdown(139, 39, 136)
     mode:SetupMenu(function(_, root)
@@ -193,6 +197,7 @@ local function buildPanel()
     end)
     local separate = checkbox("Separate settings per specialization", 317, 6, function(checked)
         ns.GetDB().perSpec = checked
+        ns.UpdateMinimap()
         panel:OnRefresh()
     end)
     local active = label("", 322, 46, "GameFontHighlight")
@@ -214,6 +219,7 @@ local function buildPanel()
         local name = spec and spec > 0 and select(2, C_SpecializationInfo.GetSpecializationInfo(spec))
         active:SetText("Editing " .. (perSpec and name or "all specializations"))
         separate:SetChecked(perSpec)
+        minimap:SetChecked(profile.showMinimap == true)
         mode:GenerateMenu()
         for key, box in pairs(environments) do
             box:SetChecked(profile.environments[key] ~= false)

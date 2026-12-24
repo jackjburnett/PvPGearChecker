@@ -2,7 +2,7 @@
 
 Forgot to put your PvP gear back on? PvP Gear Checker checks when you enter a PvP match and alerts you if an item has a higher PvP item level than what you're wearing.
 
-Type **/pvgc check** to check your gear anytime.
+Type **/pvgc check** to check your gear anytime. For one-click checks, enable the **Minimap button** in settings.
 
 Open **Settings → AddOns → PvP Gear Checker** or type **/pvgc** to:
 - Toggle checks separately for 2v2, 3v3, Solo Shuffle, Battleground Blitz, rated battlegrounds, regular battlegrounds, epic battlegrounds, arena skirmishes, brawls and duels.
