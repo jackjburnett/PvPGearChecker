@@ -2,16 +2,17 @@ local _, ns = ...
 
 local panel = CreateFrame("Frame")
 panel:Hide()
+local content
 
 local function label(text, x, y, font)
-    local line = panel:CreateFontString(nil, "ARTWORK", font or "GameFontNormal")
+    local line = content:CreateFontString(nil, "ARTWORK", font or "GameFontNormal")
     line:SetPoint("TOPLEFT", x, -y)
     line:SetText(text)
     return line
 end
 
 local function checkbox(text, x, y, callback)
-    local box = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    local box = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate")
     box:SetSize(24, 24)
     box:SetPoint("TOPLEFT", x, -y)
     box.Text:SetText(text)
@@ -37,7 +38,7 @@ local function grid(options, field, y, columns, spacing)
 end
 
 local function dropdown(x, y, width)
-    local menu = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+    local menu = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
     menu:SetPoint("TOPLEFT", x, -y)
     menu:SetWidth(width)
     return menu
@@ -45,7 +46,38 @@ end
 
 function ns.IgnoreItem(id)
     ns.GetProfile().ignoredItems[id] = true
-    if panel:IsShown() then panel:UpdateIgnoredCount() end
+    if panel:IsShown() then panel:RefreshIgnoredItems() end
+end
+
+local function createIgnoredRow(index)
+    local row = CreateFrame("Frame", nil, content)
+    row:SetPoint("TOPLEFT", 12, -566 - (index - 1) * 34)
+    row:SetSize(600, 32)
+    row.icon = CreateFrame("ItemButton", nil, row)
+    row.icon:SetSize(24, 24)
+    row.icon:SetPoint("LEFT", 4, 0)
+    row.icon:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(row.itemID)
+    end)
+    row.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row.name:SetPoint("LEFT", 38, 0)
+    row.name:SetWidth(330)
+    row.name:SetJustifyH("LEFT")
+    row.name:SetWordWrap(false)
+    row.idText = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    row.idText:SetPoint("RIGHT", -150, 0)
+    local remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    remove:SetPoint("RIGHT")
+    remove:SetSize(132, 24)
+    remove:SetText("Stop ignoring")
+    remove:SetScript("OnClick", function()
+        ns.GetProfile().ignoredItems[row.itemID] = nil
+        ns.Changed()
+        panel:RefreshIgnoredItems()
+    end)
+    return row
 end
 
 local function buildItemControls()
@@ -56,7 +88,7 @@ local function buildItemControls()
     label("Enter an item ID or focus the field and Shift-click an item. All copies share the same ID.",
         12, 512, "GameFontHighlight")
 
-    local input = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    local input = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
     input:SetAutoFocus(false)
     input:SetPoint("TOPLEFT", 18, -534)
     input:SetSize(230, 24)
@@ -67,28 +99,52 @@ local function buildItemControls()
         end
     end)
 
-    local add = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    local add = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
     add:SetPoint("LEFT", input, "RIGHT", 10, 0)
     add:SetSize(100, 24)
     add:SetText("Ignore")
-    local remove = dropdown(378, 533, 224)
-    local status = label("", 12, 568, "GameFontHighlight")
+    local status = label("", 370, 540, "GameFontHighlight")
+    local empty = label("No ignored items.", 12, 572, "GameFontDisable")
+    local rows = {}
 
-    function panel:UpdateIgnoredCount()
-        local count = 0
-        for _ in pairs(ns.GetProfile().ignoredItems) do
-            count = count + 1
+    function panel:RefreshIgnoredItems()
+        status:SetText("")
+        local ids = {}
+        for id in pairs(ns.GetProfile().ignoredItems) do
+            ids[#ids + 1] = id
         end
-        remove:SetEnabled(count > 0)
-        remove:OverrideText("Remove from list (" .. count .. ")")
+        table.sort(ids)
+        empty:SetShown(#ids == 0)
+        for i, id in ipairs(ids) do
+            local row = rows[i] or createIgnoredRow(i)
+            rows[i] = row
+            row.itemID = id
+            row.idText:SetText("ID " .. id)
+            row.name:SetText("Item " .. id)
+            row.icon:SetItem(id)
+            if C_Item.DoesItemExistByID(id) then
+                local item = Item:CreateFromItemID(id)
+                item:ContinueOnItemLoad(function()
+                    -- A removal or profile change can reuse a row before the data arrives.
+                    if row.itemID == id then
+                        row.name:SetText(item:GetItemLink() or item:GetItemName() or ("Item " .. id))
+                    end
+                end)
+            end
+            row:Show()
+        end
+        for i = #ids + 1, #rows do
+            rows[i].itemID = nil
+            rows[i]:Hide()
+        end
+        content:SetHeight(576 + math.max(1, #ids) * 34)
     end
 
     local function refresh()
         input:SetText("")
         input:ClearFocus()
-        status:SetText("")
         showIgnore:SetChecked(ns.GetProfile().showIgnoreButton == true)
-        panel:UpdateIgnoredCount()
+        panel:RefreshIgnoredItems()
     end
 
     local function ignore()
@@ -100,28 +156,12 @@ local function buildItemControls()
         end
         ns.IgnoreItem(id)
         ns.Changed()
-        refresh()
-        status:SetText("Ignoring " .. (C_Item.GetItemNameByID(id) or ("item " .. id)) .. ".")
+        input:SetText("")
+        input:ClearFocus()
+        status:SetText("Ignoring item " .. id .. ".")
     end
     add:SetScript("OnClick", ignore)
     input:SetScript("OnEnterPressed", ignore)
-    remove:SetupMenu(function(_, root)
-        root:SetScrollMode(240)
-        local ids = {}
-        for id in pairs(ns.GetProfile().ignoredItems) do
-            ids[#ids + 1] = id
-        end
-        table.sort(ids)
-        for _, id in ipairs(ids) do
-            local text = (C_Item.GetItemNameByID(id) or "Item") .. " (" .. id .. ")"
-            root:CreateButton(text, function()
-                ns.GetProfile().ignoredItems[id] = nil
-                ns.Changed()
-                refresh()
-                status:SetText("Removed " .. text .. ".")
-            end)
-        end
-    end)
     return refresh
 end
 
@@ -155,7 +195,7 @@ local function buildPriorities()
     end)
     for index, title in ipairs({ "First", "Second", "Third" }) do
         local menu = dropdown(62 + (index - 1) * 212, 420, 146)
-        local caption = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        local caption = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         caption:SetPoint("RIGHT", menu, "LEFT", -6, 0)
         caption:SetText(title)
         menus[index] = menu
@@ -190,6 +230,14 @@ local function buildPriorities()
 end
 
 local function buildPanel()
+    local scroll = CreateFrame("ScrollFrame", nil, panel, "ScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT")
+    scroll:SetPoint("BOTTOMRIGHT", -28, 0)
+    scroll.ScrollBar:SetHideIfUnscrollable(true)
+    content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(620, 610)
+    scroll:SetScrollChild(content)
+
     label("PvP Gear Checker", 12, 10, "GameFontNormalLarge")
     local minimap = checkbox("Minimap button", 178, 6, function(checked)
         ns.GetProfile().showMinimap = checked
