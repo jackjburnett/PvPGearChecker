@@ -30,8 +30,6 @@ local function createButton()
     icon:SetSize(24, 24)
     icon:SetPoint("CENTER")
     icon:SetTexture("Interface\\AddOns\\" .. addonName .. "\\Logo.tga", "CLAMP", "CLAMP")
-    -- Center the three lines of lettering and leave the signature outside the button.
-    icon:SetTexCoord(0, 1, -0.13, 0.83)
     local mask = button:CreateMaskTexture()
     mask:SetAllPoints(icon)
     mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")

@@ -1,5 +1,5 @@
 local _, ns = ...
-local popup, timer, environment, levels
+local popup, timer, environment, levels, scan
 local changes = CreateFrame("Frame")
 local pageSize = 5
 local prefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
@@ -52,6 +52,17 @@ local function equip(row)
     end
 end
 
+local function ignore(row)
+    if not row.item or not ns.GetProfile().showIgnoreButton then return end
+    local id = C_Item.GetItemInfoInstant(row.item.link)
+    if not id then return end
+    GameTooltip:Hide()
+    ns.IgnoreItem(id)
+    -- Recalculate paired trinkets and clamp the page after removing all copies.
+    if timer then timer:Cancel() end
+    scan(0)
+end
+
 local function tooltip(row)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:SetHyperlink(row.item.link)
@@ -68,6 +79,9 @@ local function draw(page)
     popup.page = page
     local start = (page - 1) * pageSize
     local hasChecks = items[#items].missing ~= nil
+    local showIgnore = ns.GetProfile().showIgnoreButton == true
+    local extra = showIgnore and 82 or 0
+    popup:SetWidth(430 + extra)
     popup.upgrades:Hide()
     popup.checks:Hide()
     local top = 32
@@ -91,11 +105,13 @@ local function draw(page)
                 end
             end
             row:SetPoint("TOPLEFT", 12, -top)
+            row:SetWidth(406 + extra)
             top = top + 48
             row.icon:SetItem(item.link)
             row.name:SetWidth(item.missing and 350 or 268)
             row.name:SetText(item.link)
             row.detail:SetText(detail(item))
+            row.ignore:SetShown(showIgnore)
             row.action:SetShown(not item.missing)
             row.action:SetText(item.bank and "Bank" or "Equip")
             row.action:SetEnabled(not item.bank and not item.missing)
@@ -109,7 +125,6 @@ end
 local function createPopup()
     popup = CreateFrame("Frame", "PvPGearCheckerPopup", UIParent, "BasicFrameTemplateWithInset")
     popup.TitleText:SetText("PvP Gear Checker")
-    popup:SetWidth(430)
     popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
     popup:SetFrameStrata("DIALOG")
     popup:SetClampedToScreen(true)
@@ -132,7 +147,7 @@ local function createPopup()
     for i = 1, pageSize do
         local row = CreateFrame("Button", nil, popup)
         popup.rows[i] = row
-        row:SetSize(406, 46)
+        row:SetHeight(46)
         row.icon = CreateFrame("ItemButton", nil, row)
         row.icon:EnableMouse(false)
         row.icon:SetPoint("LEFT", 5, 0)
@@ -145,10 +160,22 @@ local function createPopup()
         row.detail:SetPoint("BOTTOMLEFT", 49, 7)
         row.action = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
         row.action:SetSize(76, 24)
-        row.action:SetPoint("RIGHT", -4, 0)
+        row.action:SetPoint("LEFT", 326, 0)
         row.action:SetScript("OnClick", function() equip(row) end)
         row.action:SetScript("OnEnter", function() tooltip(row) end)
         row.action:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.ignore = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        row.ignore:SetSize(76, 24)
+        row.ignore:SetPoint("LEFT", row.action, "RIGHT", 6, 0)
+        row.ignore:SetText("Ignore")
+        row.ignore:SetScript("OnClick", function() ignore(row) end)
+        row.ignore:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Ignore all copies of this item")
+            GameTooltip_AddNormalLine(GameTooltip, "Undo in /pvgc under Ignored items.")
+            GameTooltip:Show()
+        end)
+        row.ignore:SetScript("OnLeave", function() GameTooltip:Hide() end)
         row:SetScript("OnClick", equip)
         row:SetScript("OnEnter", tooltip)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -167,7 +194,7 @@ local function createPopup()
     popup.number:SetPoint("BOTTOM", 0, 14)
 end
 
-local function scan(attempt)
+scan = function(attempt)
     timer = nil
     local profile = ns.GetProfile()
     if environment ~= "manual" and profile.environments[environment] == false then return ns.Dismiss() end

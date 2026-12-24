@@ -43,8 +43,16 @@ local function dropdown(x, y, width)
     return menu
 end
 
+function ns.IgnoreItem(id)
+    ns.GetProfile().ignoredItems[id] = true
+    if panel:IsShown() then panel:UpdateIgnoredCount() end
+end
+
 local function buildItemControls()
     label("Ignored items", 12, 492)
+    local showIgnore = checkbox("Enable ignore button", 126, 486, function(checked)
+        ns.GetProfile().showIgnoreButton = checked
+    end)
     label("Enter an item ID or focus the field and Shift-click an item. All copies share the same ID.",
         12, 512, "GameFontHighlight")
 
@@ -66,16 +74,21 @@ local function buildItemControls()
     local remove = dropdown(378, 533, 224)
     local status = label("", 12, 568, "GameFontHighlight")
 
-    local function refresh()
-        input:SetText("")
-        input:ClearFocus()
-        status:SetText("")
+    function panel:UpdateIgnoredCount()
         local count = 0
         for _ in pairs(ns.GetProfile().ignoredItems) do
             count = count + 1
         end
         remove:SetEnabled(count > 0)
         remove:OverrideText("Remove from list (" .. count .. ")")
+    end
+
+    local function refresh()
+        input:SetText("")
+        input:ClearFocus()
+        status:SetText("")
+        showIgnore:SetChecked(ns.GetProfile().showIgnoreButton == true)
+        panel:UpdateIgnoredCount()
     end
 
     local function ignore()
@@ -85,7 +98,7 @@ local function buildItemControls()
             status:SetText(RED_FONT_COLOR:WrapTextInColorCode("Enter an item ID or item link."))
             return
         end
-        ns.GetProfile().ignoredItems[id] = true
+        ns.IgnoreItem(id)
         ns.Changed()
         refresh()
         status:SetText("Ignoring " .. (C_Item.GetItemNameByID(id) or ("item " .. id)) .. ".")
