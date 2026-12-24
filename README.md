@@ -1,0 +1,13 @@
+# PvP Gear Checker
+
+Forgot to put your PvP gear back on? PvP Gear Checker checks when you enter a PvP match and alerts you if an item has a higher PvP item level than what you're wearing.
+
+Type **/pvgc check** to check your gear anytime.
+
+Open **Settings → AddOns → PvP Gear Checker** or type **/pvgc** to:
+- Toggle checks separately for 2v2, 3v3, Solo Shuffle, Battleground Blitz, rated battlegrounds, regular battlegrounds, epic battlegrounds, arena skirmishes, brawls and duels.
+- Ignore slots or specific items.
+- Share settings across your character or keep them separate for each spec.
+- Turn on the optional stat filter to skip off-spec gear. Items with secondary stats need your first choice.
+
+**Bank gear** is based on your last visit. Open your character bank once after downloading to include it.
