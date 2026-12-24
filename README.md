@@ -10,5 +10,6 @@ Open **Settings → AddOns → PvP Gear Checker** or type **/pvgc** to:
 - Ignore slots or specific items.
 - Share settings across your character or keep them separate for each spec.
 - Turn on the optional stat filter to skip off-spec gear. Items with secondary stats need your first choice.
+- Enable the ignore button for items.
 
 **Bank gear** is based on your last visit. Open your character bank once after downloading to include it.
