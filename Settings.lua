@@ -44,13 +44,13 @@ local function dropdown(x, y, width)
 end
 
 local function buildItemControls()
-    label("Ignored items", 12, 470)
+    label("Ignored items", 12, 492)
     label("Enter an item ID or focus the field and Shift-click an item. All copies share the same ID.",
-        12, 492, "GameFontHighlight")
+        12, 512, "GameFontHighlight")
 
     local input = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
     input:SetAutoFocus(false)
-    input:SetPoint("TOPLEFT", 18, -516)
+    input:SetPoint("TOPLEFT", 18, -534)
     input:SetSize(230, 24)
     input:SetScript("OnEscapePressed", input.ClearFocus)
     hooksecurefunc(ChatFrameUtil, "InsertLink", function(link)
@@ -63,8 +63,8 @@ local function buildItemControls()
     add:SetPoint("LEFT", input, "RIGHT", 10, 0)
     add:SetSize(100, 24)
     add:SetText("Ignore")
-    local remove = dropdown(378, 515, 224)
-    local status = label("", 12, 552, "GameFontHighlight")
+    local remove = dropdown(378, 533, 224)
+    local status = label("", 12, 568, "GameFontHighlight")
 
     local function refresh()
         input:SetText("")
@@ -113,13 +113,13 @@ local function buildItemControls()
 end
 
 local function buildPriorities()
-    label("Stat Priority", 12, 331)
+    label("Stat Priority", 12, 375)
     local choices = {
         { "crit", "Critical Strike" }, { "haste", "Haste" }, { "mastery", "Mastery" },
         { "versatility", "Versatility" }, { "none", "None" },
     }
     local menus = {}
-    local hint = label("", 12, 415, "GameFontHighlight")
+    local hint = label("", 12, 453, "GameFontHighlight")
     hint:SetJustifyH("LEFT")
     local function refresh()
         local profile = ns.GetProfile()
@@ -136,12 +136,12 @@ local function buildPriorities()
                 .. "second or third pick. Second wins ties. Gear without secondary stats passes this filter.")
         end
     end
-    local enabled = checkbox("Use stat priority", 8, 350, function(checked)
+    local enabled = checkbox("Use stat priority", 8, 394, function(checked)
         ns.GetProfile().usePriority = checked
         refresh()
     end)
     for index, title in ipairs({ "First", "Second", "Third" }) do
-        local menu = dropdown(62 + (index - 1) * 212, 380, 146)
+        local menu = dropdown(62 + (index - 1) * 212, 420, 146)
         local caption = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         caption:SetPoint("RIGHT", menu, "LEFT", -6, 0)
         caption:SetText(title)
@@ -198,8 +198,12 @@ local function buildPanel()
     local active = label("", 322, 46, "GameFontHighlight")
     label("Check for upgrades", 12, 75)
     local environments = grid(ns.environments, "environments", 94, 3, 212)
-    label("Ignored slots", 12, 203)
-    local slots = grid(ns.slots, "ignoredSlots", 222, 4, 159)
+    label("Additional Checks", 12, 199)
+    local checks = grid({
+        { "enchants", "Enchants" }, { "gems", "Gems" }, { "sockets", "Jeweller's sockets" },
+    }, "checks", 218, 3, 212)
+    label("Ignored slots", 12, 251)
+    local slots = grid(ns.slots, "ignoredSlots", 270, 4, 159)
     local refreshPriorities = buildPriorities()
     local refreshItems = buildItemControls()
 
@@ -213,6 +217,9 @@ local function buildPanel()
         mode:GenerateMenu()
         for key, box in pairs(environments) do
             box:SetChecked(profile.environments[key] ~= false)
+        end
+        for key, box in pairs(checks) do
+            box:SetChecked(profile.checks[key] == true)
         end
         for slot, box in pairs(slots) do
             box:SetChecked(profile.ignoredSlots[slot])

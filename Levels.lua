@@ -36,10 +36,10 @@ function ns.Level(link, expansionID)
         if scaled then
             -- Old tooltips can retain pre-Midnight values after the item level squish.
             if expansionID and expansionID < midnight and scaled > actual * 2 then
-                return actual
+                return actual, actual, false
             end
-            return math.max(actual, scaled)
+            return math.max(actual, scaled), actual, true
         end
     end
-    return actual
+    return actual, actual, false
 end

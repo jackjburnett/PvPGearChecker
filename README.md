@@ -6,6 +6,7 @@ Type **/pvgc check** to check your gear anytime.
 
 Open **Settings → AddOns → PvP Gear Checker** or type **/pvgc** to:
 - Toggle checks separately for 2v2, 3v3, Solo Shuffle, Battleground Blitz, rated battlegrounds, regular battlegrounds, epic battlegrounds, arena skirmishes, brawls and duels.
+- Disable Additional Checks for missing enchants, empty gem sockets, or missing Jeweller's sockets on equipped gear.
 - Ignore slots or specific items.
 - Share settings across your character or keep them separate for each spec.
 - Turn on the optional stat filter to skip off-spec gear. Items with secondary stats need your first choice.

@@ -62,19 +62,56 @@ local function weaponSlots(loc, subclass)
 end
 
 local function gear(link, levels)
-    local name, _, _, _, required, _, _, _, loc, _, _, _, subclass, _, expansion = C_Item.GetItemInfo(link)
+    local name, _, _, _, required, _, _, _, loc, _, _, classID, subclass, _, expansion = C_Item.GetItemInfo(link)
     if not name then return end
-    local level = levels[link] or ns.Level(link, expansion)
-    if not level then return end
-    levels[link] = level
+    local info = levels[link]
+    if not info then
+        local level, actual, pvp = ns.Level(link, expansion)
+        if not level then return end
+        info = { level = level, actual = actual, pvp = pvp }
+        levels[link] = info
+    end
     local slots, both = weaponSlots(loc, subclass)
     local unique, _, limit, category = C_Item.GetItemUniquenessByID(link)
     if category == 0 then category = nil end
     return {
-        link = link, level = level, slots = slots, both = both,
+        link = link, level = info.level, actual = info.actual, slots = slots, both = both,
+        weapon = classID == Enum.ItemClass.Weapon, midnightPvP = info.pvp and expansion == (LE_EXPANSION_MIDNIGHT or 11),
         required = required, unique = category or (unique and link:match("item:%d+")),
         limit = math.max(1, limit or 1),
     }
+end
+
+-- Midnight permanent enchants, including leg armor and spellthread. Only
+-- actual weapons qualify in the hand slots (no shields or held items).
+local enchantSlots = { [1] = true, [3] = true, [5] = true, [8] = true, [11] = true, [12] = true }
+local socketSlots = { [1] = true, [6] = true, [9] = true }
+
+local function missingUpgrades(item, slot, checks, playerLevel)
+    local link = item.link
+    local missing = {}
+    if checks.enchants then
+        local eligible = (enchantSlots[slot] or item.weapon) and item.actual >= 120
+            or (slot == 7 and playerLevel >= 81)
+        -- The enchant field in the link excludes temporary weapon buffs.
+        if eligible and (tonumber(link:match("item:%d+:(%d*)")) or 0) == 0 then
+            missing[#missing + 1] = "enchant"
+        end
+    end
+    local canAdd = checks.sockets and socketSlots[slot] and item.midnightPvP and playerLevel >= 90
+    if checks.gems or canAdd then
+        local sockets = C_Item.GetItemNumSockets(link)
+        if canAdd and sockets == 0 then
+            missing[#missing + 1] = "Jeweller's socket"
+        elseif checks.gems then
+            local empty = 0
+            for i = 1, sockets do
+                if (C_Item.GetItemGemID(link, i) or 0) == 0 then empty = empty + 1 end
+            end
+            if empty > 0 then missing[#missing + 1] = empty == 1 and "gem" or (empty .. " gems") end
+        end
+    end
+    if #missing > 0 then return "Missing " .. table.concat(missing, " and ") end
 end
 
 local function allowed(item, target, worn)
@@ -163,5 +200,20 @@ function ns.Scan(profile, levels)
         for _, link in ipairs(links) do consider(link) end
     end
     table.sort(results, compare)
+    -- Append equipped items after sorting so all reminders stay together.
+    local checks = profile.checks
+    if checks.enchants or checks.gems or checks.sockets then
+        for _, slot in ipairs(ns.slots) do
+            local n = slot[1]
+            local item = worn[n]
+            if item and item.link and not profile.ignoredSlots[n]
+                and not profile.ignoredItems[GetInventoryItemID("player", n)] then
+                local missing = missingUpgrades(item, n, checks, playerLevel)
+                if missing then
+                    results[#results + 1] = { link = item.link, slot = n, missing = missing }
+                end
+            end
+        end
+    end
     return results, pending
 end

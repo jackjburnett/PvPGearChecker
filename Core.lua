@@ -28,7 +28,14 @@ function ns.GetProfile()
             usePriority = false, priority = {},
         }
     end
-    return db.profiles[key]
+    -- Fill missing defaults without overriding a player's opt-outs.
+    local profile = db.profiles[key]
+    local checks = profile.checks or {}
+    if checks.enchants == nil then checks.enchants = true end
+    if checks.gems == nil then checks.gems = true end
+    if checks.sockets == nil then checks.sockets = true end
+    profile.checks = checks
+    return profile
 end
 
 -- Bank contents are unavailable in a match. Store only gear links, with their

@@ -7,6 +7,7 @@ local labels = {}
 for _, entry in ipairs(ns.slots) do labels[entry[1]] = entry[2] end
 
 local function detail(item)
+    if item.missing then return labels[item.slot] .. "   " .. item.missing end
     local name = item.both and "Both hands" or labels[item.slot]
     local old = item.old > 0 and item.old or "Empty"
     return name .. "   " .. old .. "  >  " .. GREEN_FONT_COLOR:WrapTextInColorCode(tostring(item.level))
@@ -28,7 +29,7 @@ ns.Changed = ns.Dismiss
 
 local function equip(row)
     local item = row.item
-    if item.bank or timer then return end
+    if item.missing or item.bank or timer then return end
     if InCombatLockdown() or GetCursorInfo() then
         UIErrorsFrame:AddMessage("Leave combat and clear your cursor before equipping.", RED_FONT_COLOR:GetRGB())
         return
@@ -62,8 +63,11 @@ local function draw(page)
     page = math.min(page, pages)
     popup.page = page
     local start = (page - 1) * pageSize
-    local count = math.min(pageSize, #items - start)
-    popup:SetHeight(42 + count * 48 + (pages > 1 and 32 or 0))
+    local hasChecks = items[#items].missing ~= nil
+    popup.TitleText:SetText(hasChecks and "PvP Gear Checker" or "PvP item level upgrades")
+    popup.upgrades:Hide()
+    popup.checks:Hide()
+    local top = 32
     popup.prev:SetShown(pages > 1)
     popup.next:SetShown(pages > 1)
     popup.prev:SetEnabled(page > 1)
@@ -74,14 +78,28 @@ local function draw(page)
         row.item = item
         row:SetShown(item ~= nil)
         if item then
+            -- Repeat the current section heading when a list spans pages.
+            if hasChecks then
+                local header = item.missing and popup.checks or popup.upgrades
+                if not header:IsShown() then
+                    header:SetPoint("TOPLEFT", 16, -top)
+                    header:Show()
+                    top = top + 22
+                end
+            end
+            row:SetPoint("TOPLEFT", 12, -top)
+            top = top + 48
             row.icon:SetItem(item.link)
+            row.name:SetWidth(item.missing and 350 or 268)
             row.name:SetText(item.link)
             row.detail:SetText(detail(item))
+            row.action:SetShown(not item.missing)
             row.action:SetText(item.bank and "Bank" or "Equip")
-            row.action:SetEnabled(not item.bank)
+            row.action:SetEnabled(not item.bank and not item.missing)
             if GameTooltip:IsOwned(row) then tooltip(row) end
         end
     end
+    popup:SetHeight(top + 10 + (pages > 1 and 32 or 0))
     popup:Show()
 end
 
@@ -96,7 +114,10 @@ local function createPopup()
     popup:RegisterForDrag("LeftButton")
     popup:SetScript("OnDragStart", popup.StartMoving)
     popup:SetScript("OnDragStop", popup.StopMovingOrSizing)
-    popup.TitleText:SetText("PvP item level upgrades")
+    popup.upgrades = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    popup.upgrades:SetText("PvP item level upgrades")
+    popup.checks = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    popup.checks:SetText("PvP enchants and gems")
     table.insert(UISpecialFrames, popup:GetName())
     popup:SetScript("OnHide", function(self)
         -- Escape hides the frame directly. Cancel pending refreshes as well.
@@ -108,14 +129,12 @@ local function createPopup()
         local row = CreateFrame("Button", nil, popup)
         popup.rows[i] = row
         row:SetSize(406, 46)
-        row:SetPoint("TOPLEFT", 12, -32 - (i - 1) * 48)
         row.icon = CreateFrame("ItemButton", nil, row)
         row.icon:EnableMouse(false)
         row.icon:SetPoint("LEFT", 5, 0)
         row.icon:SetSize(36, 36)
         row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         row.name:SetPoint("TOPLEFT", 49, -7)
-        row.name:SetWidth(268)
         row.name:SetWordWrap(false)
         row.name:SetJustifyH("LEFT")
         row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -158,20 +177,26 @@ local function scan(attempt)
         if pending then
             print(prefix .. "Some items couldn't be checked. Try /pvgc check again shortly.")
         elseif #items == 0 then
-            print(prefix .. "No PvP item level upgrades found.")
+            local checks = profile.checks
+            if checks.enchants or checks.gems or checks.sockets then
+                print(prefix .. "No PvP upgrades or missing enhancements found.")
+            else
+                print(prefix .. "No PvP item level upgrades found.")
+            end
         end
     end
     if #items == 0 then return ns.Dismiss() end
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
-            print(prefix .. item.link .. "  " .. detail(item)
-                .. (item.bank and "  (Bank)" or "  (Bags)"))
+            local source = item.missing and "Equipped" or (item.bank and "Bank" or "Bags")
+            print(prefix .. item.link .. "  " .. detail(item) .. "  (" .. source .. ")")
         end
         return ns.Dismiss()
     end
     if not popup then createPopup() end
     changes:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     changes:RegisterEvent("BAG_UPDATE_DELAYED")
+    if items[#items].missing then changes:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
     local page = popup.items and popup.page or 1
     popup.items = items
     draw(page)
