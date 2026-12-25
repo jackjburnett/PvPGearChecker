@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.6
+`/pvgc` now checks your gear. Use `/pvgc options` to open settings. `/pvgc check` still works.
+
 ## 1.0.5
 Added `/pvgc skin` to change the look of the gear check pop-up.
 

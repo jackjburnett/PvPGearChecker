@@ -178,7 +178,7 @@ local function createPopup(frame)
         row.ignore:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Ignore all copies of this item")
-            GameTooltip_AddNormalLine(GameTooltip, "Undo in /pvgc under Ignored items.")
+            GameTooltip_AddNormalLine(GameTooltip, "To undo, open /pvgc options and find Ignored items.")
             GameTooltip:Show()
         end)
         row.ignore:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -230,7 +230,7 @@ scan = function(attempt)
     end
     if environment == "manual" and not (popup and popup.items) then
         if pending then
-            print(prefix .. "Some items couldn't be checked. Try /pvgc check again shortly.")
+            print(prefix .. "Some items couldn't be checked. Try /pvgc again shortly.")
         elseif #items == 0 then
             local checks = profile.checks
             if checks.enchants or checks.gems or checks.sockets then

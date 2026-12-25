@@ -1,7 +1,7 @@
 ## Interface: 120107
 ## Title: PvP Gear Checker
 ## Notes: Find higher PvP item level gear in your bags and character bank.
-## Version: 1.0.5
+## Version: 1.0.6
 ## OptionalDeps: EllesmereUI, ElvUI, Details
 ## SavedVariablesPerCharacter: PvPGearCheckerDB
 

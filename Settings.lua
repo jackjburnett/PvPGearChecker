@@ -322,7 +322,8 @@ Settings.RegisterAddOnCategory(category)
 SLASH_PVPGEARCHECKER1 = "/pvgc"
 SlashCmdList.PVPGEARCHECKER = function(message)
     local command = (message or ""):lower():match("^%s*(%S*)%s*$")
-    if command == "check" then return ns.Check("manual") end
+    if command == "" or command == "check" then return ns.Check("manual") end
+    if command == "options" then return Settings.OpenToCategory(category:GetID()) end
     if command == "skin" then return ns.OpenSkinPicker() end
-    Settings.OpenToCategory(category:GetID())
+    print("Use /pvgc to check gear, /pvgc options for settings or /pvgc skin to choose a skin.")
 end
