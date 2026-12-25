@@ -14,14 +14,16 @@ function ns.GetDB()
     return PvPGearCheckerDB
 end
 
-function ns.GetSpecID()
+function ns.GetActiveSpec()
     local index = C_SpecializationInfo.GetSpecialization()
-    return index and index > 0 and C_SpecializationInfo.GetSpecializationInfo(index) or 0
+    if not index or index <= 0 then return 0 end
+    local id, _, _, _, _, primaryStat = C_SpecializationInfo.GetSpecializationInfo(index)
+    return id or 0, primaryStat
 end
 
 function ns.GetProfile()
     local db = ns.GetDB()
-    local key = db.perSpec and ns.GetSpecID() or "character"
+    local key = db.perSpec and ns.GetActiveSpec() or "character"
     if not db.profiles[key] then
         db.profiles[key] = {
             mode = "popup", environments = {}, ignoredItems = {}, ignoredSlots = {},

@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.7
+Weapons with a single primary stat must now match your active specialization, even when Stat Priority is off.
+
 ## 1.0.6
 `/pvgc` now checks your gear. Use `/pvgc options` to open settings. `/pvgc check` still works.
 

@@ -27,21 +27,39 @@ local classArmor = {
     DEATHKNIGHT = armor.Plate, PALADIN = armor.Plate, WARRIOR = armor.Plate,
 }
 
+-- Primary stat indices returned by GetSpecializationInfo.
+local primaryStats = {
+    [1] = "ITEM_MOD_STRENGTH_SHORT",
+    [2] = "ITEM_MOD_AGILITY_SHORT",
+    [4] = "ITEM_MOD_INTELLECT_SHORT",
+}
+
 local ratings = {
     crit = "ITEM_MOD_CRIT_RATING_SHORT", haste = "ITEM_MOD_HASTE_RATING_SHORT",
     mastery = "ITEM_MOD_MASTERY_RATING_SHORT", versatility = "ITEM_MOD_VERSATILITY",
 }
 
--- Keep items without secondary ratings (e.g. on-use trinkets) eligible.
-local function statRank(link, profile)
-    local p = profile.priority
-    if not profile.usePriority or not (p[1] and p[2] and p[3]) then return 0 end
-    local stats = C_Item.GetItemStats(link)
-    if not stats then return nil end
+local function countStats(stats, keys)
     local count = 0
-    for _, key in pairs(ratings) do
+    for _, key in pairs(keys) do
         if (stats[key] or 0) > 0 then count = count + 1 end
     end
+    return count
+end
+
+local function statRank(link, profile, primary)
+    local p = profile.priority
+    local usePriority = profile.usePriority and p[1] and p[2] and p[3]
+    if not primary and not usePriority then return 0 end
+    local stats = C_Item.GetItemStats(link)
+    if not stats then return nil end
+
+    -- Reject a mismatched fixed primary, leaving adaptive and statless weapons alone.
+    if primary and (stats[primary] or 0) <= 0 and countStats(stats, primaryStats) == 1 then return -1 end
+
+    -- Keep items without secondary ratings (e.g. on-use trinkets) eligible.
+    if not usePriority then return 0 end
+    local count = countStats(stats, ratings)
     if count == 0 then return 0 end
     if (stats[ratings[p[1]]] or 0) <= 0 then return -1 end
     if (stats[ratings[p[2]]] or 0) > 0 then return 2 end
@@ -229,7 +247,8 @@ function ns.Scan(profile, levels)
 
     local playerLevel = UnitLevel("player")
     local _, class, classID = UnitClass("player")
-    local specID = ns.GetSpecID()
+    local specID, primaryStat = ns.GetActiveSpec()
+    local primary = primaryStats[primaryStat]
     local options, alternatives = {}, {}
     local activeSet = worn[13] and worn[13].distinction and worn[14] and worn[14].distinction
     local function consider(link, bag, slot)
@@ -252,7 +271,9 @@ function ns.Scan(profile, levels)
             chooseSlot(item, worn, profile.ignoredSlots)
             if not item.slot then return end
         end
-        item.rank = statRank(link, profile)
+        -- Retry rather than suggest an unchecked weapon while spec data loads.
+        if item.weapon and specID > 0 and not primary then pending = true return end
+        item.rank = statRank(link, profile, item.weapon and primary)
         if not item.rank then pending = true return end
         item.bag, item.index, item.bank = bag, slot, bag == nil
         if slots == trinkets then
