@@ -243,6 +243,11 @@ local function buildPanel()
         ns.GetProfile().showMinimap = checked
         ns.UpdateMinimap()
     end)
+    local skin = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    skin:SetPoint("TOPLEFT", 317, -6)
+    skin:SetSize(110, 24)
+    skin:SetText("Skin")
+    skin:SetScript("OnClick", ns.OpenSkinPicker)
     label("Show upgrades in", 12, 46, "GameFontHighlight")
     local mode = dropdown(139, 39, 136)
     mode:SetupMenu(function(_, root)
@@ -256,12 +261,13 @@ local function buildPanel()
         root:CreateRadio("Pop-up", selected, choose, "popup")
         root:CreateRadio("Chat", selected, choose, "chat")
     end)
-    local separate = checkbox("Separate settings per specialization", 317, 6, function(checked)
+    local active = label("", 322, 46, "GameFontHighlight")
+    local separate = checkbox("Per spec", 502, 39, function(checked)
+        ns.CloseSkinPicker()
         ns.GetDB().perSpec = checked
         ns.UpdateMinimap()
         panel:OnRefresh()
     end)
-    local active = label("", 322, 46, "GameFontHighlight")
     label("Check for upgrades", 12, 75)
     local environments = grid(ns.environments, "environments", 94, 3, 212)
     label("Additional Checks", 12, 199)
@@ -315,8 +321,8 @@ Settings.RegisterAddOnCategory(category)
 
 SLASH_PVPGEARCHECKER1 = "/pvgc"
 SlashCmdList.PVPGEARCHECKER = function(message)
-    if (message or ""):lower():match("^%s*check%s*$") then
-        return ns.Check("manual")
-    end
+    local command = (message or ""):lower():match("^%s*(%S*)%s*$")
+    if command == "check" then return ns.Check("manual") end
+    if command == "skin" then return ns.OpenSkinPicker() end
     Settings.OpenToCategory(category:GetID())
 end

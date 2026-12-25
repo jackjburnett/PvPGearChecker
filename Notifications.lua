@@ -122,45 +122,51 @@ local function draw(page)
     popup:Show()
 end
 
-local function createPopup()
-    popup = CreateFrame("Frame", "PvPGearCheckerPopup", UIParent, "BasicFrameTemplateWithInset")
-    popup.TitleText:SetText("PvP Gear Checker")
-    popup:SetPoint("TOP", UIParent, "TOP", 0, -150)
-    popup:SetFrameStrata("DIALOG")
-    popup:SetClampedToScreen(true)
-    popup:EnableMouse(true)
-    popup:SetMovable(true)
-    popup:RegisterForDrag("LeftButton")
-    popup:SetScript("OnDragStart", popup.StartMoving)
-    popup:SetScript("OnDragStop", popup.StopMovingOrSizing)
-    popup.upgrades = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    popup.upgrades:SetText("PvP gear upgrades")
-    popup.checks = popup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    popup.checks:SetText("PvP enchants and gems")
-    table.insert(UISpecialFrames, popup:GetName())
-    popup:SetScript("OnHide", function(self)
+function ns.CreateGearRow(frame)
+    local row = CreateFrame("Button", nil, frame)
+    row:SetSize(406, 46)
+    row.icon = CreateFrame("ItemButton", nil, row)
+    row.icon:EnableMouse(false)
+    row.icon:SetPoint("LEFT", 5, 0)
+    row.icon:SetSize(36, 36)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.name:SetPoint("TOPLEFT", 49, -7)
+    row.name:SetWidth(268)
+    row.name:SetWordWrap(false)
+    row.name:SetJustifyH("LEFT")
+    row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.detail:SetPoint("BOTTOMLEFT", 49, 7)
+    row.action = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.action:SetSize(76, 24)
+    row.action:SetPoint("LEFT", 326, 0)
+    return row
+end
+
+local function createPopup(frame)
+    frame:SetSize(430, 90)
+    frame.TitleText:SetText("PvP Gear Checker")
+    frame:SetPoint("TOP", UIParent, "TOP", 0, -150)
+    frame:SetFrameStrata("DIALOG")
+    frame:SetClampedToScreen(true)
+    frame:EnableMouse(true)
+    frame:SetMovable(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame.upgrades = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    frame.upgrades:SetText("PvP gear upgrades")
+    frame.checks = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    frame.checks:SetText("PvP enchants and gems")
+    table.insert(UISpecialFrames, frame:GetName())
+    frame:SetScript("OnHide", function(self)
         -- Escape hides the frame directly. Cancel pending refreshes as well.
-        if environment and not self:IsShown() then clearCheck() end
+        if self == popup and environment and not self:IsShown() then clearCheck() end
     end)
-    popup.CloseButton:SetScript("OnClick", ns.Dismiss)
-    popup.rows = {}
+    frame.CloseButton:SetScript("OnClick", ns.Dismiss)
+    frame.rows = {}
     for i = 1, pageSize do
-        local row = CreateFrame("Button", nil, popup)
-        popup.rows[i] = row
-        row:SetHeight(46)
-        row.icon = CreateFrame("ItemButton", nil, row)
-        row.icon:EnableMouse(false)
-        row.icon:SetPoint("LEFT", 5, 0)
-        row.icon:SetSize(36, 36)
-        row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        row.name:SetPoint("TOPLEFT", 49, -7)
-        row.name:SetWordWrap(false)
-        row.name:SetJustifyH("LEFT")
-        row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.detail:SetPoint("BOTTOMLEFT", 49, 7)
-        row.action = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-        row.action:SetSize(76, 24)
-        row.action:SetPoint("LEFT", 326, 0)
+        local row = ns.CreateGearRow(frame)
+        frame.rows[i] = row
         row.action:SetScript("OnClick", function() equip(row) end)
         row.action:SetScript("OnEnter", function() tooltip(row) end)
         row.action:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -181,17 +187,35 @@ local function createPopup()
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     local function button(text, offset, step)
-        local b = CreateFrame("Button", nil, popup, "UIPanelButtonTemplate")
+        local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
         b:SetSize(88, 23)
         b:SetPoint("BOTTOM", offset, 9)
         b:SetText(text)
-        b:SetScript("OnClick", function() draw(popup.page + step) end)
+        b:SetScript("OnClick", function() draw(frame.page + step) end)
         return b
     end
-    popup.prev = button("Previous", -86, -1)
-    popup.next = button("Next", 86, 1)
-    popup.number = popup:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    popup.number:SetPoint("BOTTOM", 0, 14)
+    frame.prev = button("Previous", -86, -1)
+    frame.next = button("Next", 86, 1)
+    frame.number = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    frame.number:SetPoint("BOTTOM", 0, 14)
+end
+
+local windows = {}
+local function showPopup(items, page)
+    local previous = popup
+    popup = ns.SkinWindow(windows, ns.GetProfile().skin, UIParent, "PvPGearCheckerPopup", createPopup)
+    if previous and previous ~= popup then
+        popup:ClearAllPoints()
+        popup:SetPoint(previous:GetPoint())
+        previous.items = nil
+        previous:Hide()
+    end
+    popup.items = items
+    draw(page)
+end
+
+function ns.RefreshPopupSkin()
+    if popup and popup.items then showPopup(popup.items, popup.page) end
 end
 
 scan = function(attempt)
@@ -224,13 +248,10 @@ scan = function(attempt)
         end
         return ns.Dismiss()
     end
-    if not popup then createPopup() end
     changes:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     changes:RegisterEvent("BAG_UPDATE_DELAYED")
     if items[#items].missing then changes:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
-    local page = popup.items and popup.page or 1
-    popup.items = items
-    draw(page)
+    showPopup(items, popup and popup.items and popup.page or 1)
 end
 
 function ns.Check(key)

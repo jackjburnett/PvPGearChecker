@@ -12,4 +12,6 @@ Open **Settings → AddOns → PvP Gear Checker** or type **/pvgc** to:
 - Turn on the optional stat filter to skip off-spec gear. Items with secondary stats need your first choice.
 - Enable the ignore button for items.
 
+Type **/pvgc skin** to change the look of the gear check pop-up. Uses skins from installed addons.
+
 **Bank gear** is based on your last visit. Open your character bank once after downloading to include it.
