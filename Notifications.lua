@@ -6,8 +6,21 @@ local prefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
 local labels = {}
 for _, entry in ipairs(ns.slots) do labels[entry[1]] = entry[2] end
 
-local function detail(item)
-    if item.missing then return labels[item.slot] .. "   " .. item.missing end
+local socketNames = {
+    [276187] = "Venomous Jeweler's Setting",
+    [275707] = "Miasmic Jewelbinder",
+}
+
+local function detail(item, chat)
+    if item.missing then
+        local text = labels[item.slot] .. "   " .. item.missing
+        if item.socketItem then
+            local name, link = C_Item.GetItemInfo(item.socketItem)
+            local consumable = (chat and link) or name or socketNames[item.socketItem]
+            text = text .. (chat and "   " or "\n") .. "Use " .. consumable
+        end
+        return text
+    end
     local name = item.both and "Both hands" or labels[item.slot]
     local old = item.old > 0 and item.old or "Empty"
     if item.forSet then
@@ -105,8 +118,9 @@ local function draw(page)
                 end
             end
             row:SetPoint("TOPLEFT", 12, -top)
-            row:SetWidth(406 + extra)
-            top = top + 48
+            local height = item.socketItem and 62 or 46
+            row:SetSize(406 + extra, height)
+            top = top + height + 2
             row.icon:SetItem(item.link)
             row.name:SetWidth(item.missing and 350 or 268)
             row.name:SetText(item.link)
@@ -244,7 +258,7 @@ scan = function(attempt)
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
             local source = item.missing and "Equipped" or (item.bank and "Bank" or "Bags")
-            print(prefix .. item.link .. "  " .. detail(item) .. "  (" .. source .. ")")
+            print(prefix .. item.link .. "  " .. detail(item, true) .. "  (" .. source .. ")")
         end
         return ns.Dismiss()
     end

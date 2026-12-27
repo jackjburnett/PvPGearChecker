@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.8
+Added converted PvE gear edge cases
+
 ## 1.0.7
 Added primary stat filtering for weapons.
 

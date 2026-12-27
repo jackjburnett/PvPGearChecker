@@ -101,16 +101,16 @@ local function gear(link, levels)
     if not name then return end
     local info = levels[link]
     if not info then
-        local level, actual, pvp = ns.Level(link, expansion)
-        if not level then return end
-        info = { level = level, actual = actual, pvp = pvp }
+        info = {}
+        info.level, info.actual, info.pvp = ns.Level(link, expansion, info)
+        if not info.level then return end
         levels[link] = info
     end
     local slots, both = weaponSlots(loc, subclass)
     return {
         link = link, level = info.level, actual = info.actual, slots = slots, both = both,
         distinction = slots == trinkets and setID == GLADIATORS_DISTINCTION,
-        weapon = classID == Enum.ItemClass.Weapon, midnightPvP = info.pvp and expansion == (LE_EXPANSION_MIDNIGHT or 11),
+        weapon = classID == Enum.ItemClass.Weapon, info = info,
         required = required, limits = equipLimits(link),
     }
 end
@@ -119,6 +119,36 @@ end
 -- actual weapons qualify in the hand slots (no shields or held items).
 local enchantSlots = { [1] = true, [3] = true, [5] = true, [8] = true, [11] = true, [12] = true }
 local socketSlots = { [1] = true, [6] = true, [9] = true }
+
+local function checkSockets(item, slot, checks)
+    local link, info = item.link, item.info
+    local setting = checks.sockets and socketSlots[slot] and info.socketItem
+    if not checks.gems and not setting then return 0 end
+
+    -- An added socket can already be included in the total.
+    local total = C_Item.GetItemNumSockets(link)
+    local added = C_Item.GetItemNumAddedSockets(link)
+    if not total or not added then return nil end
+    local sockets = math.max(total, added, info.socketApplied and 1 or 0)
+    if sockets == 0 and setting then
+        -- A gem or socket tooltip line also rules out another setting,
+        -- even when only the socket checkbox is enabled.
+        if (C_Item.GetItemGemID(link, 1) or 0) > 0 then return 0 end
+        local present = ns.HasTooltipSocket(link, info)
+        if present == nil then return nil end
+        if not present then return 0, setting end
+        -- A tooltip line alone doesn't establish that a gem is missing.
+        return 0
+    end
+
+    local empty = 0
+    if checks.gems then
+        for i = 1, sockets do
+            if (C_Item.GetItemGemID(link, i) or 0) == 0 then empty = empty + 1 end
+        end
+    end
+    return empty
+end
 
 local function missingUpgrades(item, slot, checks, playerLevel)
     local link = item.link
@@ -131,20 +161,14 @@ local function missingUpgrades(item, slot, checks, playerLevel)
             missing[#missing + 1] = "enchant"
         end
     end
-    local canAdd = checks.sockets and socketSlots[slot] and item.midnightPvP and playerLevel >= 90
-    if checks.gems or canAdd then
-        local sockets = C_Item.GetItemNumSockets(link)
-        if canAdd and sockets == 0 then
-            missing[#missing + 1] = "Jeweller's socket"
-        elseif checks.gems then
-            local empty = 0
-            for i = 1, sockets do
-                if (C_Item.GetItemGemID(link, i) or 0) == 0 then empty = empty + 1 end
-            end
-            if empty > 0 then missing[#missing + 1] = empty == 1 and "gem" or (empty .. " gems") end
-        end
+    local empty, setting = checkSockets(item, slot, checks)
+    if setting then
+        missing[#missing + 1] = "socket"
+    elseif empty and empty > 0 then
+        missing[#missing + 1] = empty == 1 and "gem" or (empty .. " gems")
     end
-    if #missing > 0 then return "Missing " .. table.concat(missing, " and ") end
+    local message = #missing > 0 and ("Missing " .. table.concat(missing, " and ")) or nil
+    return message, setting, empty == nil
 end
 
 local function allowed(item, target, worn, partner)
@@ -169,15 +193,25 @@ local function allowed(item, target, worn, partner)
     return true
 end
 
+local function improves(item, current)
+    if not current then return true end
+    if current.level >= item.level then return false end
+    if current.info and current.info.pvp then
+        if current.level >= 344 then return false end
+        if current.level == 331 and item.level < 344 then return false end
+    end
+    return true
+end
+
 -- A ring, trinket or dual-wield weapon gets one destination: the weakest
 -- legal slot. A two-hander must improve on both items it would displace.
 local function chooseSlot(item, worn, ignored)
     if not item.slots then return end
-    if item.both and worn[17] and ignored[17] then return end
+    if item.both and worn[17] and (ignored[17] or not improves(item, worn[17])) then return end
     for _, slot in ipairs(item.slots) do
         local current = worn[slot] and worn[slot].level or 0
         if item.both and worn[17] then current = math.max(current, worn[17].level) end
-        if not ignored[slot] and item.level > current and (not item.old or current < item.old)
+        if not ignored[slot] and improves(item, worn[slot]) and (not item.old or current < item.old)
             and allowed(item, slot, worn) then
             item.slot, item.old = slot, current
         end
@@ -259,6 +293,9 @@ function ns.Scan(profile, levels)
         if armorSlots[slots[1]] and subclass ~= classArmor[class] then return end
         local item = gear(link, levels)
         if not item then pending = true return end
+        -- An ordinary item level is a baseline for worn gear, not proof
+        -- that a bag or bank item is a PvP upgrade.
+        if not item.info.pvp and not item.distinction then return end
         if item.required > playerLevel or not C_Item.IsEquippableItem(link) then return end
         -- Check both hands (including shields and held items) against the
         -- active specialization, independently of loot spec and profile scope.
@@ -310,9 +347,10 @@ function ns.Scan(profile, levels)
             local item = worn[n]
             if item and item.link and not profile.ignoredSlots[n]
                 and not profile.ignoredItems[GetInventoryItemID("player", n)] then
-                local missing = missingUpgrades(item, n, checks, playerLevel)
+                local missing, setting, retry = missingUpgrades(item, n, checks, playerLevel)
+                if retry then pending = true end
                 if missing then
-                    results[#results + 1] = { link = item.link, slot = n, missing = missing }
+                    results[#results + 1] = { link = item.link, slot = n, missing = missing, socketItem = setting }
                 end
             end
         end
