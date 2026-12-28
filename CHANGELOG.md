@@ -1,4 +1,9 @@
 # Changelog
+## 1.1.0
+Changing spec now flags incompatible weapons.
+Dual-wield checks now choose the best combination for both hands and recheck your gear between swaps.
+Added **Tier ignores stat priority**, enabled by default for upgrades that bring you closer to your two-piece or four-piece bonus.
+
 ## 1.0.9
 Added comparison between two-handers and one-handed pairs, with per-spec weapon defaults and optional manual filters for each hand.
 Added Missing tier and new loot checks, both enabled by default.

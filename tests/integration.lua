@@ -88,10 +88,14 @@ Enum = {ItemQuality = {Epic = 4}, ItemClass = {Weapon = 2}, BankType = {Characte
 NUM_BAG_SLOTS = 0
 C_SpecializationInfo = {GetSpecialization = function() return 1 end,
     GetSpecializationInfo = function() return spec, "Mage", nil, nil, nil, primary end}
-C_SpellBook = {IsSpellKnown = function() return false end}
+C_SpellBook = {IsSpellKnown = function(id) return spec == 72 and id == 46917 end}
 function UnitLevel() return 90 end
-function UnitClass() return "Mage", "MAGE", 8 end
-function CanDualWield() return spec == 261 end
+function UnitClass()
+    if spec == 261 then return "Rogue", "ROGUE", 4 end
+    if spec == 72 then return "Warrior", "WARRIOR", 1 end
+    return "Mage", "MAGE", 8
+end
+function CanDualWield() return spec == 261 or spec == 72 end
 function InCombatLockdown() return combat end
 function GetInventoryItemID(_, slot) return worn[slot] and worn[slot].id end
 function GetInventoryItemLink(_, slot) return worn[slot] and worn[slot].link end
@@ -201,6 +205,8 @@ bag = {old}
 scan(0)
 worn[16], worn[17], bag = top, nil, {main, off}
 scan(0)
+worn[16], bag = main, {old}
+scan(0) -- A lone 344 main hand is not a 172 pair.
 
 -- Both settings and slash-command entry points should survive this update.
 local slash = SlashCmdList.PVPGEARCHECKER
@@ -268,6 +274,190 @@ assert(popup:IsShown() and not PvPGearCheckerPopup_dialog:IsShown())
 profile.skin = nil
 popup:Hide()
 assert(not popup.items)
+
+-- A lower-level dagger can fix the equipped main hand after changing spec.
+-- A manual override or disabled defaults must not manufacture a downgrade.
+do
+    spec, primary = 261, 2
+    local function dagger(id, bonus, guid)
+        return item(id, "INVTYPE_WEAPON", {bonus}, {kind = 15, guid = guid})
+    end
+    local sword = item(101, "INVTYPE_WEAPON", {13658}, {kind = 7})
+    local low, other = dagger(102, 13657), dagger(103, 13659)
+    local high = dagger(104, 13658)
+    worn, bag = {[16] = sword, [17] = high}, {low}
+    -- A real change of spec checks only incompatible weapons, after combat.
+    -- A repeated talent update on the same spec does not open a new popup.
+    combat = true
+    fire("PLAYER_SPECIALIZATION_CHANGED", "player")
+    flush()
+    assert(not popup:IsShown())
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    flush()
+    assert(popup:IsShown() and #popup.items == 1 and row.item.link == low.link)
+    ns.Dismiss()
+    fire("PLAYER_SPECIALIZATION_CHANGED", "player")
+    flush()
+    assert(not popup:IsShown())
+    slash("check")
+    assert(popup:IsShown() and row.item.slot == 16 and row.item.link == low.link)
+    assert(row.detail.text:find("Incompatible weapon", 1, true) and row.action.enabled)
+    ns.Dismiss()
+    scan(0, {unrelated = true})
+    local settings = ns.WeaponSettings(spec)
+    settings.auto = false
+    scan(0)
+    settings.auto, settings.manual = true, true
+    ns.SetWeaponSelection(spec, 16, 7)
+    ns.SetWeaponSelection(spec, 16, 15)
+    scan(0)
+    settings.manual = false
+    profile.ignoredSlots[16] = true
+    scan(0)
+    profile.ignoredSlots[16] = nil
+    profile.ignoredItems[low.id] = true
+    local warning = scan(1)
+    assert(warning.link == sword.link and warning.missing == "Incompatible weapon")
+    profile.checks.enchants = true
+    assert(scan(2).missing == "Incompatible weapon. Missing enchant")
+    profile.checks.enchants = false
+    profile.ignoredItems[low.id] = nil
+    profile.ignoredItems[sword.id] = true
+    scan(0)
+    profile.ignoredItems[sword.id] = nil
+    ns.GetDB().bank, bag = {{low.link}}, {}
+    assert(scan(1).bank)
+    ns.GetDB().bank = {}
+
+    -- A single upgrade replaces only the weaker hand. Two copies can share
+    -- the exact item link, but a pair must use two different physical items.
+    local twin = dagger(104, 13658, "other-copy")
+    worn, bag = {[16] = high, [17] = other}, {twin}
+    local single = scan(1)
+    assert(single.slot == 17 and single.guid == twin.guid and not single.partner)
+    worn[16], bag[2] = low, high
+    local pair = scan(1)
+    assert(pair.link == pair.partner.link and pair.guid ~= pair.partner.guid)
+    scan(0, {unrelated = true})
+    assert(scan(1, {[twin.guid] = true}).partner)
+    profile.ignoredSlots[17] = true
+    single = scan(1)
+    assert(single.slot == 16 and not single.partner)
+    profile.ignoredSlots[17] = nil
+    profile.ignoredItems[high.id] = true
+    scan(0)
+    profile.ignoredItems[high.id] = nil
+    twin.group = 110
+    assert(not scan(1).partner)
+    twin.group = nil
+
+    -- The occupied off hand must still be the original one at the second
+    -- click, even if an intervening equipment change used an identical link.
+    ns.Check("loot", {[pair.guid] = true})
+    assert(row.action.text == "Equip 1/2" and not row.finish.enabled)
+    pair = row.item
+    row.action:OnClick()
+    flush()
+    assert(worn[16].guid == pair.guid and worn[17] == other)
+    assert(row.finish.enabled and row.finish.text == "Equip 2/2" and row.item.guid == pair.partner.guid)
+    local changed = dagger(103, 13659, "swapped-off-hand")
+    worn[17] = changed
+    row.finish:OnClick()
+    flush()
+    assert(worn[17] == changed)
+    ns.Dismiss()
+    worn, bag = {[16] = low, [17] = other}, {twin, high}
+    slash("")
+    row.action:OnClick()
+    flush()
+    assert(row.finish.enabled and worn[17] == other)
+    row.finish:OnClick()
+    flush()
+    assert(worn[16].link == high.link and worn[17].link == high.link)
+    assert(worn[16].guid ~= worn[17].guid and not popup:IsShown())
+
+    -- Unrelated loot must not cancel an in-progress spec correction.
+    worn, bag = {[16] = sword, [17] = other}, {high, twin}
+    ns.Check("weapons")
+    assert(row.item.partner and row.detail.text:find("Incompatible weapon", 1, true))
+    row.action:OnClick()
+    flush()
+    assert(row.finish.enabled)
+    ns.Check("loot", {unrelated = true})
+    assert(row.finish.enabled and popup:IsShown())
+    row.finish:OnClick()
+    flush()
+    assert(not popup:IsShown() and worn[17].link == high.link)
+
+    -- Only the off-hand swap can remove the unique-equipped conflict.
+    local first = item(109, "INVTYPE_WEAPONMAINHAND", {13658}, {kind = 15, group = 155})
+    local second = item(110, "INVTYPE_WEAPONOFFHAND", {13658}, {kind = 15})
+    local restricted = item(111, "INVTYPE_WEAPON", {13658}, {kind = 15, group = 155})
+    worn, bag = {[16] = low, [17] = restricted}, {first, second}
+    restricted.group = nil
+    assert(not scan(1).partner) -- No pointless sidegrade when both pieces are legal.
+    restricted.group = 155
+    local message, say = nil, print
+    profile.mode = "chat"
+    print = function(s) message = s end
+    slash("")
+    print, profile.mode = say, "popup"
+    assert(message:find("1. Off hand", 1, true) and message:find("2. Main hand", 1, true))
+    slash("")
+    assert(row.item.slot == 17 and row.item.partner.slot == 16)
+    row.action:OnClick()
+    flush()
+    assert(worn[17] == second and row.finish.enabled and row.item.slot == 16)
+    row.finish:OnClick()
+    flush()
+    assert(worn[16] == first and not popup:IsShown())
+
+    -- Titan's Grip makes two-handed weapons eligible for this same flow.
+    spec, primary = 72, 1
+    local function heavy(id, bonus) return item(id, staff, {bonus}, {kind = 8}) end
+    worn = {[16] = heavy(105, 13657), [17] = heavy(106, 13657)}
+    bag = {heavy(107, 13658), heavy(108, 13658)}
+    assert(scan(1).partner)
+    spec, primary = 62, 4
+end
+
+-- A tier exception only relaxes the secondary-stat filter for PvP upgrades
+-- that add a piece. It works without charges and with Missing tier disabled.
+do
+    local helm = item(201, "INVTYPE_HEAD", {13658}, {set = 2055, stats = {ITEM_MOD_MASTERY_RATING_SHORT = 45}})
+    local current = item(202, "INVTYPE_HEAD", {13657})
+    worn, bag = {[1] = current}, {helm}
+    profile.usePriority, profile.priority = true, {"haste", "crit", "none"}
+    assert(profile.tierIgnoresPriority and not profile.checks.tier)
+    assert(scan(1).link == helm.link)
+    profile.tierIgnoresPriority = false
+    scan(0)
+    assert(not ns.GetProfile().tierIgnoresPriority)
+    profile.tierIgnoresPriority = true
+    profile.ignoredSlots[1] = true
+    scan(0)
+    profile.ignoredSlots[1] = nil
+    current.set = helm.set
+    scan(0)
+    current.set = nil
+    helm.set = 1978
+    scan(0)
+    helm.set = 2055
+    worn[1] = item(203, "INVTYPE_HEAD", {13658})
+    scan(0)
+    worn[1] = current
+    worn[3] = item(204, "INVTYPE_SHOULDER", {13658}, {set = 2055})
+    assert(scan(1, {[helm.guid] = true}).link == helm.link)
+    worn[5] = item(205, "INVTYPE_CHEST", {13658}, {set = 2055})
+    scan(1)
+    ns.GetDB().bank, bag = {{helm.link}}, {}
+    worn[7] = item(206, "INVTYPE_LEGS", {13658}, {set = 2055})
+    assert(scan(1).bank)
+    worn[10] = item(207, "INVTYPE_HAND", {13658}, {set = 2055})
+    scan(0)
+    ns.GetDB().bank, profile.usePriority, profile.priority = {}, false, {}
+end
 
 -- A new item must contribute to the upgrade. Never surface older unrelated
 -- upgrades or equipped reminders just because another item arrived.

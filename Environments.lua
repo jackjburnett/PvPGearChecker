@@ -48,11 +48,12 @@ local function environment()
     return epics[map] and "epicBG" or "battleground"
 end
 
-local active, pending
+local active, pending, lastSpec, specTimer
 local function finish()
     if pending then pending:Cancel() end
+    if specTimer then specTimer:Cancel() end
     if active then ns.Dismiss() end
-    active, pending = nil, nil
+    active, pending, specTimer = nil, nil, nil
 end
 
 local function enterMatch(retry)
@@ -71,6 +72,7 @@ end
 local countdown = DUEL_COUNTDOWN and string.format(DUEL_COUNTDOWN, 3)
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
 events:RegisterEvent("PLAYER_JOINED_PVP_MATCH")
 events:RegisterEvent("PLAYER_LEAVING_WORLD")
 events:RegisterEvent("PVP_MATCH_COMPLETE")
@@ -78,6 +80,25 @@ events:RegisterEvent("DUEL_REQUESTED")
 events:RegisterEvent("CHAT_MSG_SYSTEM")
 events:RegisterEvent("DUEL_FINISHED")
 events:SetScript("OnEvent", function(_, event, message)
+    if event == "PLAYER_ENTERING_WORLD" then
+        lastSpec = ns.GetActiveSpec()
+    elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
+        local spec = ns.GetActiveSpec()
+        if not lastSpec or spec == 0 or spec == lastSpec then return end
+        local previous = lastSpec
+        lastSpec = spec
+        if previous == 0 then return end
+        -- Allow a linked equipment set to finish swapping before checking.
+        if specTimer then specTimer:Cancel() end
+        specTimer = C_Timer.NewTimer(0.5, function()
+            specTimer = nil
+            if pending or (active and ns.GetProfile().environments[active] == false) then return end
+            ns.Check("weapons")
+        end)
+        return
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        lastSpec = nil
+    end
     if event == "PLAYER_LEAVING_WORLD" or event == "PVP_MATCH_COMPLETE" then
         finish()
     elseif event == "DUEL_FINISHED" then

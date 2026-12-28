@@ -28,6 +28,16 @@ local function checkbox(text, x, y, callback)
     return box
 end
 
+local function tooltip(box, title, hint)
+    box:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(title)
+        GameTooltip_AddNormalLine(GameTooltip, hint)
+        GameTooltip:Show()
+    end)
+    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
 local function grid(options, field, y, columns, spacing)
     local boxes = {}
     for i, option in ipairs(options) do
@@ -285,6 +295,11 @@ local function buildPriorities()
         ns.GetProfile().usePriority = checked
         refresh()
     end)
+    local tier = checkbox("Tier ignores stat priority", 316, priorityTop + 19, function(checked)
+        ns.GetProfile().tierIgnoresPriority = checked
+    end)
+    tooltip(tier, "Tier ignores stat priority",
+        "Show upgrades that add a piece toward your current-season 2-piece or 4-piece set bonus even if their secondary stats don't match your priorities.")
     for index, title in ipairs({ "First", "Second", "Third" }) do
         local menu = dropdown(62 + (index - 1) * 212, priorityTop + 45, 146)
         local caption = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -316,7 +331,9 @@ local function buildPriorities()
         end)
     end
     return function()
-        enabled:SetChecked(ns.GetProfile().usePriority)
+        local profile = ns.GetProfile()
+        enabled:SetChecked(profile.usePriority)
+        tier:SetChecked(profile.tierIgnoresPriority)
         refresh()
     end
 end
@@ -370,15 +387,6 @@ local function buildPanel()
         { "enchants", "Enchants" }, { "gems", "Gems" }, { "sockets", "Jeweller's sockets" },
         { "tier", "Missing tier" },
     }, "checks", 218, 4, 159)
-    local function tooltip(box, title, hint)
-        box:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(title)
-            GameTooltip_AddNormalLine(GameTooltip, hint)
-            GameTooltip:Show()
-        end)
-        box:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    end
     tooltip(loot, "New PvP loot",
         "Check purchases, rewards and drops for PvP upgrades. Alerts wait until combat ends.")
     tooltip(checks.tier, "Missing tier",

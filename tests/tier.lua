@@ -42,6 +42,30 @@ C_TradeSkillUI = { GetItemCraftedQualityByItemInfo = function() return crafted e
 local tier = { setID = 2067, link = "item:1", epic = true }
 local old = { setID = 1978, link = "item:3", epic = true }
 local piece = { link = "item:2", epic = true, info = {} }
+
+-- Actual set upgrades don't need Catalyst charges. Count only current tier
+-- and keep filtering replacements once they no longer advance a set bonus.
+local equipped = { [9] = tier, [1] = old, [3] = piece }
+for slot = 1, 17 do
+    local eligible = slot == 1 or slot == 3 or slot == 5 or slot == 7 or slot == 10
+    assert(ns.AdvancesTier(tier, slot, equipped) == eligible)
+    assert(not ns.AdvancesTier(old, slot, equipped))
+    assert(not ns.AdvancesTier(piece, slot, equipped))
+end
+for _, slot in ipairs({1, 3, 5, 7}) do
+    assert(ns.AdvancesTier(tier, slot, equipped))
+    equipped[slot] = tier
+    assert(not ns.AdvancesTier(tier, slot, equipped))
+end
+assert(not ns.AdvancesTier(tier, 10, equipped))
+equipped[7] = {}
+assert(not ns.AdvancesTier(tier, 10, equipped))
+equipped[7] = nil
+assert(not ns.AdvancesTier({ setID = 2055, link = "item:4" }, 10, equipped))
+assert(not ns.AdvancesTier({ setID = 2067 }, 10, equipped))
+assert(ns.AdvancesTier(tier, 10, equipped))
+assert(reads == 0)
+
 local worn = { [1] = tier, [3] = tier, [5] = old, [9] = tier }
 assert(not ns.CatalystBalance(worn))
 tokens = 1

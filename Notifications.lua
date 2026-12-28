@@ -30,6 +30,9 @@ local function detail(item, chat)
     end
     local name = (item.both or item.partner) and "Both hands" or labels[item.slot]
     local old = item.old > 0 and item.old or "Empty"
+    if item.fixes and item.fixes > 0 then
+        return name .. "   " .. NORMAL_FONT_COLOR:WrapTextInColorCode("Incompatible weapon")
+    end
     if item.forSet then
         return name .. "   " .. old .. " > " .. item.level .. "   " ..
             NORMAL_FONT_COLOR:WrapTextInColorCode("Gladiator's Distinction")
@@ -57,12 +60,21 @@ local function inPlace(item)
     return not item.guid or item.guid == C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(item.bag, item.index))
 end
 
+-- false is an empty slot, nil means the item identity is still loading.
+local function equippedGUID(slot)
+    if not GetInventoryItemID("player", slot) then return false end
+    return C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(slot))
+end
+
 local function firstEquipped()
-    if not followUp or not GetInventoryItemID("player", followUp.slot) then return false end
-    local guid = C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(followUp.slot))
-    if guid then return guid == followUp.first end
-    -- A just-equipped item can be visible before its GUID is available.
-    return nil
+    if not followUp then return false end
+    local guid = equippedGUID(followUp.slot)
+    if guid == nil then return nil end
+    if guid ~= followUp.first then return false end
+    if not followUp.nextSlot then return true end
+    local other = equippedGUID(followUp.nextSlot)
+    if other == nil then return nil end
+    return other == followUp.expected
 end
 
 local function equip(row)
@@ -77,16 +89,19 @@ local function equip(row)
         UIErrorsFrame:AddMessage("Item moved or locked. Check your bags.", RED_FONT_COLOR:GetRGB())
         return
     end
-    if item.finalStep and (not firstEquipped() or GetInventoryItemID("player", 17)) then
-        return scan(0)
-    end
-    if item.partner and (not item.guid or not item.partner.guid
-        or GetInventoryItemLink("player", 16) ~= item.oldLink) then return scan(0) end
+    if item.finalStep and not firstEquipped() then return scan(0) end
+    if item.oldGUID ~= nil and equippedGUID(item.slot) ~= item.oldGUID then return scan(0) end
+    local partner = item.partner
+    if partner and (not item.guid or not partner.guid
+        or equippedGUID(partner.slot) ~= partner.oldGUID) then return scan(0) end
     -- Crafted pieces with different stats can share the same name and ID.
     C_Container.PickupContainerItem(item.bag, item.index)
     if CursorHasItem() then
-        local second = item.partner and item.partner.guid or item.setPartner
-        followUp = second and { first = item.guid, second = second, slot = item.slot }
+        local second = partner and partner.guid or item.setPartner
+        followUp = second and {
+            first = item.guid, second = second, slot = item.slot,
+            nextSlot = partner and partner.slot, expected = partner and partner.oldGUID,
+        }
         EquipCursorItem(item.slot)
         ClearCursor()
     end
@@ -114,7 +129,10 @@ local function tooltip(row, second)
     elseif plan.needsBank then
         GameTooltip_AddNormalLine(GameTooltip, "Withdraw the other item before equipping this pair.")
     elseif plan.partner then
-        GameTooltip_AddNormalLine(GameTooltip, "Compares the average PvP item level of both hands. Equip the main hand first.")
+        GameTooltip_AddNormalLine(GameTooltip, "Equip the " .. labels[plan.slot]:lower() .. " first.")
+    end
+    if plan.fixes and plan.fixes > 0 then
+        GameTooltip_AddNormalLine(GameTooltip, "Matches your weapon filters. PvP item level may be lower.")
     end
     GameTooltip:Show()
 end
@@ -304,15 +322,15 @@ scan = function(attempt)
     local profile = ns.GetProfile()
     if environment ~= "manual" and profile.environments[environment] == false then return ns.Dismiss() end
     if onlyLoot and not profile.newLoot then return ns.Dismiss() end
-    if (onlyLoot or (popup and popup.items)) and InCombatLockdown() then
+    local weaponsOnly = environment == "weapons"
+    if (onlyLoot or weaponsOnly or (popup and popup.items)) and InCombatLockdown() then
         changes:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
     -- The partner can be older than the new loot. Only include it once
     -- the exact first item is equipped and the second swap is still legal.
     local confirmed = firstEquipped()
-    local nextGUID = confirmed and followUp.second
-    local items, pending = ns.Scan(profile, levels, onlyLoot, nextGUID)
+    local items, pending = ns.Scan(profile, levels, onlyLoot, confirmed and followUp, weaponsOnly)
     if (pending or confirmed == nil) and attempt < 4 then
         -- Item and tooltip data may arrive after the loading screen.
         timer = C_Timer.NewTimer(0.15 * 2 ^ attempt, function() scan(attempt + 1) end)
@@ -334,7 +352,8 @@ scan = function(attempt)
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
             if item.partner then
-                print(prefix .. "1. " .. piece(item) .. "   2. " .. piece(item.partner) .. "   " .. detail(item, true))
+                print(prefix .. "1. " .. labels[item.slot] .. " " .. piece(item) .. "   2. "
+                    .. labels[item.partner.slot] .. " " .. piece(item.partner) .. "   " .. detail(item, true))
             else
                 local source = item.missing and "Equipped" or (item.bank and "Bank" or "Bags")
                 print(prefix .. item.link .. "  " .. detail(item, true) .. "  (" .. source .. ")")
@@ -342,10 +361,9 @@ scan = function(attempt)
         end
         return ns.Dismiss()
     end
-    if nextGUID then
+    if confirmed and followUp.nextSlot then
         for i, item in ipairs(items) do
-            if item.slot == 17 and item.guid == nextGUID and not GetInventoryItemID("player", 17) then
-                item.finalStep = true
+            if item.finalStep then
                 table.remove(items, i)
                 table.insert(items, 1, item)
                 if popup then popup.page = 1 end
@@ -361,8 +379,11 @@ scan = function(attempt)
 end
 
 function ns.Check(key, newLoot)
+    if key == "weapons" and environment then return end
     if newLoot and environment then
-        -- A full popup already refreshes on bag changes. Keep its context.
+        -- Merge into a spec check without losing a partially equipped pair.
+        -- A full popup already refreshes on bag changes.
+        if environment == "weapons" and not onlyLoot then onlyLoot = {} end
         if onlyLoot then
             for guid in pairs(newLoot) do onlyLoot[guid] = true end
             if not timer then scan(0) end

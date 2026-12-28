@@ -10,19 +10,33 @@ local function currentTier(id)
     return id and id >= 2055 and id <= 2067
 end
 
-function ns.CatalystBalance(worn)
-    -- Count the equipped set before applying any ignored-item or slot filters.
+-- Count all equipped pieces, including ignored slots. A completed set or
+-- incomplete item data suppresses both reminders and stat exceptions.
+local function tierCountBelowFour(worn, setID)
     local counts, tierCount = {}, 0
     for slot in pairs(tierSlots) do
         local item = worn[slot]
         if item and not item.link then return end
         local id = item and item.setID
         if currentTier(id) then
+            if setID and id ~= setID then return end
             counts[id] = (counts[id] or 0) + 1
             if counts[id] >= 4 then return end
             tierCount = math.max(tierCount, counts[id])
         end
     end
+    return tierCount
+end
+
+function ns.AdvancesTier(item, slot, worn)
+    if not tierSlots[slot] or not item.link or not currentTier(item.setID) then return false end
+    if worn[slot] and currentTier(worn[slot].setID) then return false end
+    return tierCountBelowFour(worn, item.setID) ~= nil
+end
+
+function ns.CatalystBalance(worn)
+    local tierCount = tierCountBelowFour(worn)
+    if not tierCount then return end
     local info = C_CurrencyInfo.GetCurrencyInfo(ns.catalystCurrency)
     local charges = info and info.quantity or 0
     local tokens = C_Item.GetItemCount(crystallizedManaflux, false, false, false, false) or 0
