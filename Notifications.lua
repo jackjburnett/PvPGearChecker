@@ -1,27 +1,34 @@
 local _, ns = ...
 local popup, timer, environment, levels, scan
+local onlyLoot, followUp
 local changes = CreateFrame("Frame")
 local pageSize = 5
 local prefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
 local labels = {}
 for _, entry in ipairs(ns.slots) do labels[entry[1]] = entry[2] end
 
-local socketNames = {
-    [276187] = "Venomous Jeweler's Setting",
-    [275707] = "Miasmic Jewelbinder",
-}
+local function piece(item)
+    return (item.bank and "(Bank) " or "") .. item.link
+end
+
+local function catalystHint(balance)
+    if balance.charges == 0 then
+        return "Use Crystallized Venomblight Manaflux first, then convert this item at the Catalyst."
+    end
+    return "Convert this item to Season 2 tier at the Catalyst. You have " .. balance.charges
+        .. (balance.charges == 1 and " charge." or " charges.")
+end
 
 local function detail(item, chat)
     if item.missing then
         local text = labels[item.slot] .. "   " .. item.missing
-        if item.socketItem then
-            local name, link = C_Item.GetItemInfo(item.socketItem)
-            local consumable = (chat and link) or name or socketNames[item.socketItem]
-            text = text .. (chat and "   " or "\n") .. "Use " .. consumable
+        if item.catalyst then
+            text = text .. " (" .. item.catalyst.tierCount .. "/4)"
+            if chat then text = text .. "   " .. catalystHint(item.catalyst) end
         end
         return text
     end
-    local name = item.both and "Both hands" or labels[item.slot]
+    local name = (item.both or item.partner) and "Both hands" or labels[item.slot]
     local old = item.old > 0 and item.old or "Empty"
     if item.forSet then
         return name .. "   " .. old .. " > " .. item.level .. "   " ..
@@ -32,7 +39,7 @@ end
 
 local function clearCheck()
     if timer then timer:Cancel() end
-    timer, environment, levels = nil, nil, nil
+    timer, environment, levels, onlyLoot, followUp = nil, nil, nil, nil, nil
     changes:UnregisterAllEvents()
     if popup then popup.items = nil end
 end
@@ -44,30 +51,50 @@ end
 
 ns.Changed = ns.Dismiss
 
+local function inPlace(item)
+    local info = C_Container.GetContainerItemInfo(item.bag, item.index)
+    if not info or info.isLocked or info.hyperlink ~= item.link then return false end
+    return not item.guid or item.guid == C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(item.bag, item.index))
+end
+
+local function firstEquipped()
+    if not followUp or not GetInventoryItemID("player", followUp.slot) then return false end
+    local guid = C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(followUp.slot))
+    if guid then return guid == followUp.first end
+    -- A just-equipped item can be visible before its GUID is available.
+    return nil
+end
+
 local function equip(row)
     local item = row.item
-    if item.missing or item.bank or timer then return end
+    if not item or item.missing or item.bank or item.needsBank or timer then return end
     if InCombatLockdown() or GetCursorInfo() then
         UIErrorsFrame:AddMessage("Leave combat and clear your cursor before equipping.", RED_FONT_COLOR:GetRGB())
         return
     end
     -- Never equip a replacement that has moved into the displayed bag slot.
-    local info = C_Container.GetContainerItemInfo(item.bag, item.index)
-    if not info or info.hyperlink ~= item.link or info.isLocked then
+    if not inPlace(item) or (item.partner and not inPlace(item.partner)) then
         UIErrorsFrame:AddMessage("Item moved or locked. Check your bags.", RED_FONT_COLOR:GetRGB())
         return
     end
+    if item.finalStep and (not firstEquipped() or GetInventoryItemID("player", 17)) then
+        return scan(0)
+    end
+    if item.partner and (not item.guid or not item.partner.guid
+        or GetInventoryItemLink("player", 16) ~= item.oldLink) then return scan(0) end
     -- Crafted pieces with different stats can share the same name and ID.
     C_Container.PickupContainerItem(item.bag, item.index)
     if CursorHasItem() then
+        local second = item.partner and item.partner.guid or item.setPartner
+        followUp = second and { first = item.guid, second = second, slot = item.slot }
         EquipCursorItem(item.slot)
         ClearCursor()
     end
 end
 
-local function ignore(row)
-    if not row.item or not ns.GetProfile().showIgnoreButton then return end
-    local id = C_Item.GetItemInfoInstant(row.item.link)
+local function ignore(item)
+    if not item or not ns.GetProfile().showIgnoreButton then return end
+    local id = C_Item.GetItemInfoInstant(item.link)
     if not id then return end
     GameTooltip:Hide()
     ns.IgnoreItem(id)
@@ -76,13 +103,20 @@ local function ignore(row)
     scan(0)
 end
 
-local function tooltip(row)
+local function tooltip(row, second)
+    local plan = row.item
+    local item = second and plan.partner or plan
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    GameTooltip:SetHyperlink(row.item.link)
-    if row.item.bank then
+    GameTooltip:SetHyperlink(item.link)
+    if plan.catalyst then GameTooltip_AddNormalLine(GameTooltip, catalystHint(plan.catalyst)) end
+    if item.bank then
         GameTooltip_AddNormalLine(GameTooltip, "Last seen in your character bank. Withdraw to equip.")
-        GameTooltip:Show()
+    elseif plan.needsBank then
+        GameTooltip_AddNormalLine(GameTooltip, "Withdraw the other item before equipping this pair.")
+    elseif plan.partner then
+        GameTooltip_AddNormalLine(GameTooltip, "Compares the average PvP item level of both hands. Equip the main hand first.")
     end
+    GameTooltip:Show()
 end
 
 local function draw(page)
@@ -118,18 +152,28 @@ local function draw(page)
                 end
             end
             row:SetPoint("TOPLEFT", 12, -top)
-            local height = item.socketItem and 62 or 46
+            local partner = item.partner
+            row.detail:SetWidth(item.missing and 350 or 268)
+            row.detail:SetText(detail(item))
+            local height = partner and 72 or math.max(46, 32 + row.detail:GetStringHeight())
             row:SetSize(406 + extra, height)
             top = top + height + 2
             row.icon:SetItem(item.link)
             row.name:SetWidth(item.missing and 350 or 268)
-            row.name:SetText(item.link)
-            row.detail:SetText(detail(item))
+            row.name:SetText(partner and "1. " .. piece(item) or item.link)
+            row.second:SetShown(partner ~= nil)
+            if partner then row.second.text:SetText("2. " .. piece(partner)) end
             row.ignore:SetShown(showIgnore)
-            row.action:SetShown(not item.missing)
-            row.action:SetText(item.bank and "Bank" or "Equip")
-            row.action:SetEnabled(not item.bank and not item.missing)
-            if GameTooltip:IsOwned(row) then tooltip(row) end
+            row.ignoreSecond:SetShown(showIgnore and partner ~= nil)
+            row.action:SetPoint("LEFT", 326, partner and 14 or 0)
+            row.action:SetShown(not item.missing and not item.finalStep)
+            local bank = item.bank or item.needsBank
+            row.action:SetText(bank and "Bank" or (partner and "Equip 1/2" or "Equip"))
+            row.action:SetEnabled(not bank and not item.missing)
+            row.finish:SetPoint("LEFT", 326, partner and -14 or 0)
+            row.finish:SetShown(partner ~= nil or item.finalStep == true)
+            row.finish:SetEnabled(item.finalStep == true)
+            if GameTooltip:IsOwned(row) then tooltip(row, partner and row.second:IsMouseOver()) end
         end
     end
     popup:SetHeight(top + 10 + (pages > 1 and 32 or 0))
@@ -150,6 +194,7 @@ function ns.CreateGearRow(frame)
     row.name:SetJustifyH("LEFT")
     row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.detail:SetPoint("BOTTOMLEFT", 49, 7)
+    row.detail:SetJustifyH("LEFT")
     row.action = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     row.action:SetSize(76, 24)
     row.action:SetPoint("LEFT", 326, 0)
@@ -170,7 +215,7 @@ local function createPopup(frame)
     frame.upgrades = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     frame.upgrades:SetText("PvP gear upgrades")
     frame.checks = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    frame.checks:SetText("PvP enchants and gems")
+    frame.checks:SetText("Additional checks")
     table.insert(UISpecialFrames, frame:GetName())
     frame:SetScript("OnHide", function(self)
         -- Escape hides the frame directly. Cancel pending refreshes as well.
@@ -184,18 +229,40 @@ local function createPopup(frame)
         row.action:SetScript("OnClick", function() equip(row) end)
         row.action:SetScript("OnEnter", function() tooltip(row) end)
         row.action:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        row.ignore = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-        row.ignore:SetSize(76, 24)
-        row.ignore:SetPoint("LEFT", row.action, "RIGHT", 6, 0)
-        row.ignore:SetText("Ignore")
-        row.ignore:SetScript("OnClick", function() ignore(row) end)
-        row.ignore:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Ignore all copies of this item")
-            GameTooltip_AddNormalLine(GameTooltip, "To undo, open /pvgc options and find Ignored items.")
-            GameTooltip:Show()
+        row.finish = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        row.finish:SetSize(76, 24)
+        row.finish:SetText("Equip 2/2")
+        row.finish:SetScript("OnClick", function()
+            if row.item.finalStep then equip(row) end
         end)
-        row.ignore:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.finish:SetScript("OnEnter", function() tooltip(row, true) end)
+        row.finish:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.second = CreateFrame("Button", nil, row)
+        row.second:SetSize(268, 22)
+        row.second:SetPoint("TOPLEFT", 49, -25)
+        row.second.text = row.second:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.second.text:SetAllPoints()
+        row.second.text:SetJustifyH("LEFT")
+        row.second.text:SetWordWrap(false)
+        row.second:SetScript("OnEnter", function() tooltip(row, true) end)
+        row.second:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        local function ignoreButton(anchor, second)
+            local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+            button:SetSize(76, 24)
+            button:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
+            button:SetText("Ignore")
+            button:SetScript("OnClick", function() ignore(second and row.item.partner or row.item) end)
+            button:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText("Ignore all copies of this item")
+                GameTooltip_AddNormalLine(GameTooltip, "To undo, open /pvgc options and find Ignored items.")
+                GameTooltip:Show()
+            end)
+            button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            return button
+        end
+        row.ignore = ignoreButton(row.action)
+        row.ignoreSecond = ignoreButton(row.finish, true)
         row:SetScript("OnClick", equip)
         row:SetScript("OnEnter", tooltip)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -236,8 +303,17 @@ scan = function(attempt)
     timer = nil
     local profile = ns.GetProfile()
     if environment ~= "manual" and profile.environments[environment] == false then return ns.Dismiss() end
-    local items, pending = ns.Scan(profile, levels)
-    if pending and attempt < 4 then
+    if onlyLoot and not profile.newLoot then return ns.Dismiss() end
+    if (onlyLoot or (popup and popup.items)) and InCombatLockdown() then
+        changes:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    -- The partner can be older than the new loot. Only include it once
+    -- the exact first item is equipped and the second swap is still legal.
+    local confirmed = firstEquipped()
+    local nextGUID = confirmed and followUp.second
+    local items, pending = ns.Scan(profile, levels, onlyLoot, nextGUID)
+    if (pending or confirmed == nil) and attempt < 4 then
         -- Item and tooltip data may arrive after the loading screen.
         timer = C_Timer.NewTimer(0.15 * 2 ^ attempt, function() scan(attempt + 1) end)
         return
@@ -247,8 +323,8 @@ scan = function(attempt)
             print(prefix .. "Some items couldn't be checked. Try /pvgc again shortly.")
         elseif #items == 0 then
             local checks = profile.checks
-            if checks.enchants or checks.gems or checks.sockets then
-                print(prefix .. "No PvP upgrades or missing enhancements found.")
+            if checks.enchants or checks.gems or checks.sockets or checks.tier then
+                print(prefix .. "No PvP upgrades or missing gear enhancements found.")
             else
                 print(prefix .. "No PvP item level upgrades found.")
             end
@@ -257,20 +333,44 @@ scan = function(attempt)
     if #items == 0 then return ns.Dismiss() end
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
-            local source = item.missing and "Equipped" or (item.bank and "Bank" or "Bags")
-            print(prefix .. item.link .. "  " .. detail(item, true) .. "  (" .. source .. ")")
+            if item.partner then
+                print(prefix .. "1. " .. piece(item) .. "   2. " .. piece(item.partner) .. "   " .. detail(item, true))
+            else
+                local source = item.missing and "Equipped" or (item.bank and "Bank" or "Bags")
+                print(prefix .. item.link .. "  " .. detail(item, true) .. "  (" .. source .. ")")
+            end
         end
         return ns.Dismiss()
     end
+    if nextGUID then
+        for i, item in ipairs(items) do
+            if item.slot == 17 and item.guid == nextGUID and not GetInventoryItemID("player", 17) then
+                item.finalStep = true
+                table.remove(items, i)
+                table.insert(items, 1, item)
+                if popup then popup.page = 1 end
+                break
+            end
+        end
+    end
     changes:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     changes:RegisterEvent("BAG_UPDATE_DELAYED")
+    if profile.checks.tier and not onlyLoot then changes:RegisterEvent("CURRENCY_DISPLAY_UPDATE") end
     if items[#items].missing then changes:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
     showPopup(items, popup and popup.items and popup.page or 1)
 end
 
-function ns.Check(key)
+function ns.Check(key, newLoot)
+    if newLoot and environment then
+        -- A full popup already refreshes on bag changes. Keep its context.
+        if onlyLoot then
+            for guid in pairs(newLoot) do onlyLoot[guid] = true end
+            if not timer then scan(0) end
+        end
+        return
+    end
     ns.Dismiss()
-    environment = key
+    environment, onlyLoot = key, newLoot
     changes:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
     changes:RegisterEvent("PLAYER_LEAVING_WORLD")
     -- Reuse successful tooltip reads only during this notification.
@@ -278,10 +378,14 @@ function ns.Check(key)
     scan(0)
 end
 
-changes:SetScript("OnEvent", function(_, event)
+changes:SetScript("OnEvent", function(self, event, id)
     if not environment then return end
+    if event == "CURRENCY_DISPLAY_UPDATE" and id and id ~= ns.catalystCurrency then return end
     if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEAVING_WORLD" then
         ns.Dismiss()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        self:UnregisterEvent(event)
+        if not timer then scan(0) end
     elseif popup and popup:IsShown() and not timer then
         timer = C_Timer.NewTimer(0.1, function() scan(0) end)
     end

@@ -70,9 +70,12 @@ local function nativeSkin(frame, kind, api)
     end
     for _, row in ipairs(frame.rows) do
         button(row.action)
+        button(row.finish)
         button(row.ignore)
+        button(row.ignoreSecond)
         if kind == "ellesmere" then
             api.Font(row.name)
+            if row.second then api.Font(row.second.text) end
             api.Font(row.detail)
         end
     end
@@ -128,6 +131,7 @@ local function detailsSkin(frame, cfg)
         row.fill:SetTexture(bg)
         row.fill:SetVertexColor(tint[1] or 0.2, tint[2] or 0.2, tint[3] or 0.2, tint[4] or 0.5)
         if not row.name:SetFont(font, 14) then row.name:SetFontObject(GameFontHighlight) end
+        if row.second and not row.second.text:SetFont(font, 14) then row.second.text:SetFontObject(GameFontHighlight) end
         if not row.detail:SetFont(font, 12) then row.detail:SetFontObject(GameFontHighlightSmall) end
     end
 end

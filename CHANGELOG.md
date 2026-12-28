@@ -1,4 +1,9 @@
 # Changelog
+## 1.0.9
+Added comparison between two-handers and one-handed pairs, with per-spec weapon defaults and optional manual filters for each hand.
+Added Missing tier and new loot checks, both enabled by default.
+Missing socket reminders now show the consumable name in parentheses.
+
 ## 1.0.8
 Added converted PvE gear edge cases
 

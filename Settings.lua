@@ -3,6 +3,10 @@ local _, ns = ...
 local panel = CreateFrame("Frame")
 panel:Hide()
 local content
+local slotsTop = 251
+local weaponsTop = slotsTop + 28 + math.ceil(#ns.slots / 4) * 24
+local priorityTop = weaponsTop + 108
+local ignoredTop = priorityTop + 117
 
 local function label(text, x, y, font)
     local line = content:CreateFontString(nil, "ARTWORK", font or "GameFontNormal")
@@ -51,7 +55,7 @@ end
 
 local function createIgnoredRow(index)
     local row = CreateFrame("Frame", nil, content)
-    row:SetPoint("TOPLEFT", 12, -566 - (index - 1) * 34)
+    row:SetPoint("TOPLEFT", 12, -ignoredTop - 74 - (index - 1) * 34)
     row:SetSize(600, 32)
     row.icon = CreateFrame("ItemButton", nil, row)
     row.icon:SetSize(24, 24)
@@ -81,16 +85,16 @@ local function createIgnoredRow(index)
 end
 
 local function buildItemControls()
-    label("Ignored items", 12, 492)
-    local showIgnore = checkbox("Enable ignore button", 126, 486, function(checked)
+    label("Ignored items", 12, ignoredTop)
+    local showIgnore = checkbox("Enable ignore button", 126, ignoredTop - 6, function(checked)
         ns.GetProfile().showIgnoreButton = checked
     end)
     label("Enter an item ID or focus the field and Shift-click an item. All copies share the same ID.",
-        12, 512, "GameFontHighlight")
+        12, ignoredTop + 20, "GameFontHighlight")
 
     local input = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
     input:SetAutoFocus(false)
-    input:SetPoint("TOPLEFT", 18, -534)
+    input:SetPoint("TOPLEFT", 18, -ignoredTop - 42)
     input:SetSize(230, 24)
     input:SetScript("OnEscapePressed", input.ClearFocus)
     hooksecurefunc(ChatFrameUtil, "InsertLink", function(link)
@@ -103,8 +107,8 @@ local function buildItemControls()
     add:SetPoint("LEFT", input, "RIGHT", 10, 0)
     add:SetSize(100, 24)
     add:SetText("Ignore")
-    local status = label("", 370, 540, "GameFontHighlight")
-    local empty = label("No ignored items.", 12, 572, "GameFontDisable")
+    local status = label("", 370, ignoredTop + 48, "GameFontHighlight")
+    local empty = label("No ignored items.", 12, ignoredTop + 80, "GameFontDisable")
     local rows = {}
 
     function panel:RefreshIgnoredItems()
@@ -137,7 +141,7 @@ local function buildItemControls()
             rows[i].itemID = nil
             rows[i]:Hide()
         end
-        content:SetHeight(576 + math.max(1, #ids) * 34)
+        content:SetHeight(ignoredTop + 84 + math.max(1, #ids) * 34)
     end
 
     local function refresh()
@@ -165,14 +169,102 @@ local function buildItemControls()
     return refresh
 end
 
+local function buildWeaponControls()
+    local heading = label("Weapon types", 12, weaponsTop)
+    local hint = label("", 12, weaponsTop + 81, "GameFontHighlightSmall")
+    local function toggle(title, key, x)
+        return checkbox(title, x, weaponsTop + 19, function(checked)
+            local specID = ns.GetActiveSpec()
+            if specID == 0 then return end
+            ns.WeaponSettings(specID)[key] = checked
+            panel:OnRefresh()
+        end)
+    end
+    local automatic = toggle("Use spec defaults", "auto", 8)
+    local manual = toggle("Manual filter", "manual", 316)
+    label("Main hand", 12, weaponsTop + 54, "GameFontHighlight")
+    label("Off hand", 320, weaponsTop + 54, "GameFontHighlight")
+
+    local function fallback(specID, slot)
+        local group = ns.WeaponGroup(specID, slot)
+        if not group or not ns.WeaponSettings(specID).auto then return "Any eligible type" end
+        if #group.choices == 0 then return "Two-handed" end
+        return "Auto (" .. group.title .. ")"
+    end
+
+    local function handMenu(slot, x)
+        local menu = dropdown(x, weaponsTop + 47, 208)
+        menu:SetSelectionText(function()
+            local specID = ns.GetActiveSpec()
+            local selected = specID > 0 and ns.WeaponSettings(specID).manual and ns.WeaponSelection(specID, slot)
+            if not selected then return fallback(specID, slot) end
+            local count, last = 0, nil
+            for kind in pairs(selected) do count, last = count + 1, kind end
+            return count == 1 and ns.weaponNames[last] or (count .. " types selected")
+        end)
+        menu:SetupMenu(function(_, root)
+            local specID = ns.GetActiveSpec()
+            local choices = ns.WeaponChoices(specID, slot)
+            if not choices or not ns.WeaponSettings(specID).manual then return end
+            local function choose(kind)
+                if specID ~= ns.GetActiveSpec() or not ns.WeaponSettings(specID).manual then return end
+                ns.SetWeaponSelection(specID, slot, kind)
+                ns.Changed()
+                menu:GenerateMenu()
+            end
+            root:CreateRadio(fallback(specID, slot), function()
+                return not ns.WeaponSelection(specID, slot)
+            end, function() choose(nil) end)
+            local function checked(kind)
+                local selected = ns.WeaponSelection(specID, slot)
+                return selected and selected[kind] or false
+            end
+            for _, kind in ipairs(choices) do
+                root:CreateCheckbox(ns.weaponNames[kind], checked, choose, kind)
+            end
+        end)
+        return function(specID, enabled)
+            local choices = ns.WeaponChoices(specID, slot)
+            menu:SetEnabled(enabled and choices ~= nil and #choices > 0)
+            menu:SetDefaultText(fallback(specID, slot))
+            menu:GenerateMenu()
+        end
+    end
+    local refreshMain = handMenu(16, 93)
+    local refreshOff = handMenu(17, 400)
+    return function(name)
+        local specID = ns.GetActiveSpec()
+        local supported = ns.WeaponGroup(specID, 16) ~= nil
+        local settings = supported and ns.WeaponSettings(specID)
+        heading:SetText(name and ("Weapon types for " .. name) or "Weapon types")
+        automatic:SetEnabled(supported)
+        manual:SetEnabled(supported)
+        automatic:SetChecked(supported and settings.auto)
+        manual:SetChecked(supported and settings.manual)
+        refreshMain(specID, supported and settings.manual)
+        refreshOff(specID, supported and settings.manual)
+        if not supported then
+            hint:SetText("Choose a specialization to set weapon filters.")
+        elseif settings.manual and settings.auto then
+            hint:SetText("Manual choices replace the spec default for that hand. Clear them to restore the default.")
+        elseif settings.manual then
+            hint:SetText("Choose one or more types per hand. Leave a hand empty to allow any eligible type.")
+        elseif settings.auto then
+            hint:SetText("Using your spec's weapon types. Enable Manual filter to change either hand.")
+        else
+            hint:SetText("All weapons eligible for your character and specialization are considered.")
+        end
+    end
+end
+
 local function buildPriorities()
-    label("Stat Priority", 12, 375)
+    label("Stat Priority", 12, priorityTop)
     local choices = {
         { "crit", "Critical Strike" }, { "haste", "Haste" }, { "mastery", "Mastery" },
         { "versatility", "Versatility" }, { "none", "None" },
     }
     local menus = {}
-    local hint = label("", 12, 453, "GameFontHighlight")
+    local hint = label("", 12, priorityTop + 78, "GameFontHighlight")
     hint:SetJustifyH("LEFT")
     local function refresh()
         local profile = ns.GetProfile()
@@ -189,12 +281,12 @@ local function buildPriorities()
                 .. "second or third pick. Second wins ties. Gear without secondary stats passes this filter.")
         end
     end
-    local enabled = checkbox("Use stat priority", 8, 394, function(checked)
+    local enabled = checkbox("Use stat priority", 8, priorityTop + 19, function(checked)
         ns.GetProfile().usePriority = checked
         refresh()
     end)
     for index, title in ipairs({ "First", "Second", "Third" }) do
-        local menu = dropdown(62 + (index - 1) * 212, 420, 146)
+        local menu = dropdown(62 + (index - 1) * 212, priorityTop + 45, 146)
         local caption = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         caption:SetPoint("RIGHT", menu, "LEFT", -6, 0)
         caption:SetText(title)
@@ -235,7 +327,7 @@ local function buildPanel()
     scroll:SetPoint("BOTTOMRIGHT", -28, 0)
     scroll.ScrollBar:SetHideIfUnscrollable(true)
     content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(620, 610)
+    content:SetSize(620, ignoredTop + 118)
     scroll:SetScrollChild(content)
 
     label("PvP Gear Checker", 12, 10, "GameFontNormalLarge")
@@ -270,12 +362,30 @@ local function buildPanel()
     end)
     label("Check for upgrades", 12, 75)
     local environments = grid(ns.environments, "environments", 94, 3, 212)
+    local loot = checkbox("New PvP loot", 220, 166, function(checked)
+        ns.GetProfile().newLoot = checked
+    end)
     label("Additional Checks", 12, 199)
     local checks = grid({
         { "enchants", "Enchants" }, { "gems", "Gems" }, { "sockets", "Jeweller's sockets" },
-    }, "checks", 218, 3, 212)
-    label("Ignored slots", 12, 251)
-    local slots = grid(ns.slots, "ignoredSlots", 270, 4, 159)
+        { "tier", "Missing tier" },
+    }, "checks", 218, 4, 159)
+    local function tooltip(box, title, hint)
+        box:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(title)
+            GameTooltip_AddNormalLine(GameTooltip, hint)
+            GameTooltip:Show()
+        end)
+        box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    tooltip(loot, "New PvP loot",
+        "Check purchases, rewards and drops for PvP upgrades. Alerts wait until combat ends.")
+    tooltip(checks.tier, "Missing tier",
+        "Flag equipped Epic items you can convert to Season 2 tier when you have a Catalyst charge or crystallized token and fewer than four pieces equipped.")
+    label("Ignored slots", 12, slotsTop)
+    local slots = grid(ns.slots, "ignoredSlots", slotsTop + 19, 4, 159)
+    local refreshWeapons = buildWeaponControls()
     local refreshPriorities = buildPriorities()
     local refreshItems = buildItemControls()
 
@@ -287,6 +397,7 @@ local function buildPanel()
         active:SetText("Editing " .. (perSpec and name or "all specializations"))
         separate:SetChecked(perSpec)
         minimap:SetChecked(profile.showMinimap == true)
+        loot:SetChecked(profile.newLoot)
         mode:GenerateMenu()
         for key, box in pairs(environments) do
             box:SetChecked(profile.environments[key] ~= false)
@@ -297,6 +408,7 @@ local function buildPanel()
         for slot, box in pairs(slots) do
             box:SetChecked(profile.ignoredSlots[slot])
         end
+        refreshWeapons(name)
         refreshPriorities()
         refreshItems()
     end

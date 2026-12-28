@@ -32,7 +32,9 @@ function ns.GetProfile()
     end
     -- Fill missing defaults without overriding a player's opt-outs.
     local profile = db.profiles[key]
+    if profile.newLoot == nil then profile.newLoot = true end
     local checks = profile.checks or {}
+    if checks.tier == nil then checks.tier = true end
     if checks.enchants == nil then checks.enchants = true end
     if checks.gems == nil then checks.gems = true end
     if checks.sockets == nil then checks.sockets = true end

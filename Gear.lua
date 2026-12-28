@@ -97,7 +97,7 @@ local function equipLimits(link)
 end
 
 local function gear(link, levels)
-    local name, _, _, _, required, _, _, _, loc, _, _, classID, subclass, _, expansion, setID = C_Item.GetItemInfo(link)
+    local name, _, quality, _, required, _, _, _, loc, _, _, classID, subclass, _, expansion, setID = C_Item.GetItemInfo(link)
     if not name then return end
     local info = levels[link]
     if not info then
@@ -109,6 +109,7 @@ local function gear(link, levels)
     local slots, both = weaponSlots(loc, subclass)
     return {
         link = link, level = info.level, actual = info.actual, slots = slots, both = both,
+        setID = setID, epic = quality == Enum.ItemQuality.Epic,
         distinction = slots == trinkets and setID == GLADIATORS_DISTINCTION,
         weapon = classID == Enum.ItemClass.Weapon, info = info,
         required = required, limits = equipLimits(link),
@@ -119,6 +120,10 @@ end
 -- actual weapons qualify in the hand slots (no shields or held items).
 local enchantSlots = { [1] = true, [3] = true, [5] = true, [8] = true, [11] = true, [12] = true }
 local socketSlots = { [1] = true, [6] = true, [9] = true }
+local socketNames = {
+    [276187] = "Venomous Jeweler's Setting",
+    [275707] = "Miasmic Jewelbinder",
+}
 
 local function checkSockets(item, slot, checks)
     local link, info = item.link, item.info
@@ -150,7 +155,7 @@ local function checkSockets(item, slot, checks)
     return empty
 end
 
-local function missingUpgrades(item, slot, checks, playerLevel)
+local function missingUpgrades(item, slot, checks, playerLevel, balance)
     local link = item.link
     local missing = {}
     if checks.enchants then
@@ -163,16 +168,21 @@ local function missingUpgrades(item, slot, checks, playerLevel)
     end
     local empty, setting = checkSockets(item, slot, checks)
     if setting then
-        missing[#missing + 1] = "socket"
+        local name = C_Item.GetItemInfo(setting) or socketNames[setting]
+        missing[#missing + 1] = "socket (" .. name .. ")"
     elseif empty and empty > 0 then
         missing[#missing + 1] = empty == 1 and "gem" or (empty .. " gems")
     end
+    local tier = balance and ns.CanConvertTier(item, slot, balance)
+    if tier then missing[#missing + 1] = "tier" end
+    if #missing > 2 then missing[1] = missing[1] .. ", " .. table.remove(missing, 2) end
     local message = #missing > 0 and ("Missing " .. table.concat(missing, " and ")) or nil
-    return message, setting, empty == nil
+    return message, setting, empty == nil, tier and balance
 end
 
-local function allowed(item, target, worn, partner)
-    if target == 17 and worn[16] and worn[16].both then return false end
+-- Validate the second swap against the new first piece and the retained gear.
+local function allowed(item, target, worn, partner, partnerSlot)
+    if target == 17 and worn[16] and worn[16].both and partnerSlot ~= 16 then return false end
     if not item.limits then return true end
     for category, limit in pairs(item.limits) do
         local count = 0
@@ -181,8 +191,7 @@ local function allowed(item, target, worn, partner)
             limit = math.min(limit, partner.limits[category])
         end
         for slot, other in pairs(worn) do
-            local replaced = slot == target or (item.both and slot == 17)
-                or (partner and (slot == 13 or slot == 14))
+            local replaced = slot == target or slot == partnerSlot or (item.both and slot == 17)
             if not replaced then
                 if not other.link then return false end -- unresolved item may share the limit
                 if other.limits and other.limits[category] then count = count + 1 end
@@ -203,19 +212,57 @@ local function improves(item, current)
     return true
 end
 
--- A ring, trinket or dual-wield weapon gets one destination: the weakest
--- legal slot. A two-hander must improve on both items it would displace.
+-- A two-hander fills two slots. Compare it with the average of a complete
+-- pair, even if one of the replaced pieces has a higher individual level.
 local function chooseSlot(item, worn, ignored)
     if not item.slots then return end
-    if item.both and worn[17] and (ignored[17] or not improves(item, worn[17])) then return end
+    if item.both and worn[17] then
+        if ignored[16] or ignored[17] or not worn[17].link then return end
+        local old = worn[16] and (worn[16].level + worn[17].level) / 2 or worn[17].level
+        if item.level > old and old < 344 and allowed(item, 16, worn) then
+            item.slot, item.old = 16, old
+        end
+        return
+    end
     for _, slot in ipairs(item.slots) do
         local current = worn[slot] and worn[slot].level or 0
-        if item.both and worn[17] then current = math.max(current, worn[17].level) end
         if not ignored[slot] and improves(item, worn[slot]) and (not item.old or current < item.old)
             and allowed(item, slot, worn) then
             item.slot, item.old = slot, current
         end
     end
+end
+
+-- Only needed when the equipped weapon occupies both hands. Neither
+-- candidate has to beat it alone. Never offer half of an incomplete pair.
+local function recommendHands(results, hands, worn, onlyLoot)
+    local old = worn[16].level
+    if old >= 344 then return end
+    local best, inBags
+    local function better(row, other)
+        if not other or row.level ~= other.level then return not other or row.level > other.level end
+        if row.needsBank ~= other.needsBank then return not row.needsBank end
+        return row.rank > other.rank
+    end
+    for _, first in ipairs(hands[16]) do
+        if allowed(first, 16, worn) then
+            for _, second in ipairs(hands[17]) do
+                local level = (first.level + second.level) / 2
+                if level > old and first ~= second and (not onlyLoot or first.fresh or second.fresh)
+                    and allowed(second, 17, worn, first, 16) then
+                    local row = {
+                        slot = 16, link = first.link, guid = first.guid, bag = first.bag, index = first.index,
+                        bank = first.bank, needsBank = first.bank or second.bank, partner = second,
+                        level = level, old = old, oldLink = worn[16].link, rank = first.rank + second.rank,
+                    }
+                    if better(row, best) then best = row end
+                    if not row.needsBank and better(row, inBags) then inBags = row end
+                end
+            end
+        end
+    end
+    if best then results[#results + 1] = best end
+    if inBags and inBags ~= best then results[#results + 1] = inBags end
 end
 
 local function compare(a, b)
@@ -228,7 +275,7 @@ end
 
 -- Prefer an immediately usable pair. The two trinkets must be legal
 -- together, even when both are lower level than the current gear.
-local function completeSet(options, worn, ignored, results)
+local function completeSet(options, worn, ignored, results, onlyLoot)
     local needed = {}
     for _, slot in ipairs(trinkets) do
         if not worn[slot] or not worn[slot].distinction then
@@ -247,14 +294,17 @@ local function completeSet(options, worn, ignored, results)
         results[#results + 1] = item
     end
     for _, first in ipairs(options) do
-        if allowed(first, needed[1], worn) then
+        if (not onlyLoot or first.fresh) and allowed(first, needed[1], worn) then
             if #needed == 1 then
                 recommend(first, needed[1])
                 return true
             end
             for _, second in ipairs(options) do
                 if first ~= second and allowed(second, needed[2], worn)
-                    and allowed(second, needed[2], worn, first) then
+                    and allowed(second, needed[2], worn, first, needed[1]) then
+                    -- A loot-only alert must retain the older half of the set
+                    -- if the player equips the newly acquired trinket first.
+                    if onlyLoot then first.setPartner = second.guid end
                     recommend(first, needed[1])
                     recommend(second, needed[2])
                     return true
@@ -265,7 +315,7 @@ local function completeSet(options, worn, ignored, results)
     return false
 end
 
-function ns.Scan(profile, levels)
+function ns.Scan(profile, levels, onlyLoot, nextGUID)
     levels = levels or {}
     local worn, results, pending = {}, {}, false
     for _, slot in ipairs(ns.slots) do
@@ -284,6 +334,7 @@ function ns.Scan(profile, levels)
     local specID, primaryStat = ns.GetActiveSpec()
     local primary = primaryStats[primaryStat]
     local options, alternatives = {}, {}
+    local hands = worn[16] and worn[16].both and {[16] = {}, [17] = {}}
     local activeSet = worn[13] and worn[13].distinction and worn[14] and worn[14].distinction
     local function consider(link, bag, slot)
         if not link then pending = true return end
@@ -291,6 +342,12 @@ function ns.Scan(profile, levels)
         local slots = ns.locations[loc]
         if not slots or profile.ignoredItems[id] then return end
         if armorSlots[slots[1]] and subclass ~= classArmor[class] then return end
+        local hand = slots == main or slots == off
+        local guid = bag and C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(bag, slot))
+        if bag and not guid and (onlyLoot or hand) then pending = true return end
+        local fresh = onlyLoot and guid and (onlyLoot[guid] or guid == nextGUID)
+        -- Older items can contribute to a new weapon or trinket combination.
+        if onlyLoot and not fresh and slots ~= trinkets and not (hand and hands) then return end
         local item = gear(link, levels)
         if not item then pending = true return end
         -- An ordinary item level is a baseline for worn gear, not proof
@@ -299,12 +356,19 @@ function ns.Scan(profile, levels)
         if item.required > playerLevel or not C_Item.IsEquippableItem(link) then return end
         -- Check both hands (including shields and held items) against the
         -- active specialization, independently of loot spec and profile scope.
-        if (slots == main or slots == off) and specID > 0
-            and not C_Item.DoesItemContainSpec(link, classID, specID) then return end
+        if hand then
+            if specID > 0 and not C_Item.DoesItemContainSpec(link, classID, specID) then return end
+            item.slots = ns.FilterWeaponSlots(specID, item.slots, loc, subclass)
+            if not item.slots then return end
+        end
+        local pair = hand and hands and not item.both
         if slots == trinkets then
             if (worn[13] and not worn[13].link) or (worn[14] and not worn[14].link) then return end
             if activeSet and not item.distinction then return end
+        elseif pair then
+            if profile.ignoredSlots[16] or profile.ignoredSlots[17] then return end
         else
+            if onlyLoot and not fresh then return end
             chooseSlot(item, worn, profile.ignoredSlots)
             if not item.slot then return end
         end
@@ -313,9 +377,14 @@ function ns.Scan(profile, levels)
         item.rank = statRank(link, profile, item.weapon and primary)
         if not item.rank then pending = true return end
         item.bag, item.index, item.bank = bag, slot, bag == nil
+        item.guid, item.fresh = guid, fresh
         if slots == trinkets then
             if item.distinction and not activeSet then options[#options + 1] = item end
-            alternatives[#alternatives + 1] = item
+            if not onlyLoot or fresh then alternatives[#alternatives + 1] = item end
+        elseif pair and item.rank >= 0 then
+            for _, target in ipairs(item.slots) do
+                table.insert(hands[target], item)
+            end
         elseif item.rank >= 0 then
             results[#results + 1] = item
         end
@@ -332,25 +401,29 @@ function ns.Scan(profile, levels)
     for _, links in pairs(ns.GetDB().bank) do
         for _, link in ipairs(links) do consider(link) end
     end
-    if #options == 0 or not completeSet(options, worn, profile.ignoredSlots, results) then
+    if hands then recommendHands(results, hands, worn, onlyLoot) end
+    if #options == 0 or not completeSet(options, worn, profile.ignoredSlots, results, onlyLoot) then
         for _, item in ipairs(alternatives) do
             chooseSlot(item, worn, profile.ignoredSlots)
             if item.slot and item.rank >= 0 then results[#results + 1] = item end
         end
     end
     table.sort(results, compare)
+    if onlyLoot then return results, pending end
     -- Append equipped items after sorting so all reminders stay together.
     local checks = profile.checks
-    if checks.enchants or checks.gems or checks.sockets then
+    local balance = checks.tier and playerLevel >= 90 and ns.CatalystBalance(worn)
+    if checks.enchants or checks.gems or checks.sockets or balance then
         for _, slot in ipairs(ns.slots) do
             local n = slot[1]
             local item = worn[n]
             if item and item.link and not profile.ignoredSlots[n]
                 and not profile.ignoredItems[GetInventoryItemID("player", n)] then
-                local missing, setting, retry = missingUpgrades(item, n, checks, playerLevel)
+                local missing, setting, retry, catalyst = missingUpgrades(item, n, checks, playerLevel, balance)
                 if retry then pending = true end
                 if missing then
-                    results[#results + 1] = { link = item.link, slot = n, missing = missing, socketItem = setting }
+                    results[#results + 1] = { link = item.link, slot = n, missing = missing,
+                        socketItem = setting, catalyst = catalyst }
                 end
             end
         end
