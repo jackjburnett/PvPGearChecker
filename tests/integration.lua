@@ -151,6 +151,14 @@ for file in io.lines("PvPGearChecker.toc") do
 end
 local profile = ns.GetProfile()
 assert(profile.newLoot and profile.checks.tier and profile.checks.sockets)
+assert(profile.onlyBest)
+profile.onlyBest = false
+assert(ns.GetProfile().onlyBest == false)
+ns.GetDB().perSpec = true
+assert(ns.GetProfile().onlyBest == true)
+ns.GetDB().perSpec = false
+assert(ns.GetProfile().onlyBest == false)
+profile.onlyBest = true
 profile.newLoot, profile.checks.tier = false, false
 assert(not ns.GetProfile().newLoot and not ns.GetProfile().checks.tier)
 profile.newLoot = true
@@ -513,4 +521,238 @@ assert(boots.info.socketItem == 276187)
 profile.checks.gems = true
 worn, bag = {[11] = item(12, "INVTYPE_FINGER", {13658}, {sockets = 2})}, {}
 assert(scan(1).missing == "Missing 2 gems")
+
+-- Equip Best counts wearable pieces across pages, not rows. Alternatives
+-- for the same slot, bank gear and equipped reminders are not extra swaps.
+do
+    local function expectAll(n)
+        assert(popup:IsShown() and popup.equipAll:IsShown())
+        assert(popup.equipAll.text == "Equip Best (" .. n .. ")", popup.equipAll.text)
+    end
+    local lesser = item(301, "INVTYPE_HEAD", {13657})
+    local head = item(302, "INVTYPE_HEAD", {13658})
+    local shoulder = item(303, "INVTYPE_SHOULDER", {13658})
+    local chest = item(304, "INVTYPE_CHEST", {13658})
+    local feet = item(305, "INVTYPE_FEET", {13658})
+    local gloves = item(306, "INVTYPE_HAND", {13658})
+    local back = item(307, "INVTYPE_CLOAK", {13658})
+    ns.GetDB().bank = {{belt.link}}
+    bag = {lesser, head}
+    slash("")
+    assert(#popup.items == 3 and not popup.equipAll:IsShown())
+    assert(popup.items[1].guid == head.guid and popup.items[2].bank and popup.items[3].missing)
+    profile.onlyBest = false
+    slash("")
+    assert(#popup.items == 4 and not popup.equipAll:IsShown())
+    bag = {lesser, head, shoulder, chest, feet, gloves, back}
+    slash("")
+    expectAll(6)
+    local function recordTop(self, anchor, x, y) self.top = y end
+    popup.rows[3].SetPoint, popup.equipAll.SetPoint, popup.checks.SetPoint = recordTop, recordTop, recordTop
+    popup.next:OnClick()
+    assert(popup.page == 2 and popup.checks:IsShown())
+    assert(popup.rows[3].top > popup.equipAll.top and popup.equipAll.top > popup.checks.top)
+    expectAll(6)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[1] == head and bag[1] == lesser and worn[3] == shoulder and worn[5] == chest)
+    assert(worn[8] == feet and worn[10] == gloves and worn[15] == back and not worn[6])
+    assert(popup:IsShown() and #popup.items == 2 and not popup.equipAll:IsShown())
+    assert(popup.items[1].bank and popup.items[2].missing == "Missing 2 gems")
+    ns.Dismiss()
+    ns.GetDB().bank = {}
+    profile.onlyBest = true
+
+    -- A better bank item stays visible. The batch must not silently equip
+    -- a hidden alternative, even if that piece is available in the bags.
+    ns.GetDB().bank = {{head.link}}
+    worn, bag = {}, {lesser, shoulder, chest}
+    slash("")
+    assert(#popup.items == 3 and popup.items[1].bank and popup.items[1].link == head.link)
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(not worn[1] and worn[3] == shoulder and worn[5] == chest)
+    assert(#popup.items == 1 and popup.items[1].bank)
+    ns.Dismiss()
+    bag = {head}
+    assert(scan(1).guid == head.guid) -- prefer the bag copy on an exact tie
+    ns.GetDB().bank = {}
+
+    -- Stat rank breaks level ties. Ignoring the winner promotes the next
+    -- eligible candidate and chat uses the same filtered list.
+    local runner = item(320, "INVTYPE_HEAD", {13658}, {
+        stats = {ITEM_MOD_HASTE_RATING_SHORT = 40, ITEM_MOD_MASTERY_RATING_SHORT = 25}})
+    head.stats = {ITEM_MOD_HASTE_RATING_SHORT = 40, ITEM_MOD_CRIT_RATING_SHORT = 25}
+    profile.usePriority, profile.priority = true, {"haste", "crit", "mastery"}
+    worn, bag = {}, {runner, head}
+    local output, say = {}, print
+    print = function(line) output[#output+1] = line end
+    profile.mode = "chat"
+    slash("")
+    print, profile.mode = say, "popup"
+    assert(#output == 1 and output[1]:find(head.link, 1, true))
+    profile.showIgnoreButton = true
+    slash("")
+    assert(#popup.items == 1 and row.item.link == head.link)
+    row.ignore:OnClick()
+    assert(#popup.items == 1 and row.item.link == runner.link)
+    profile.showIgnoreButton, profile.ignoredItems[head.id] = false, nil
+    profile.usePriority, profile.priority, head.stats = false, {}, nil
+    ns.Dismiss()
+
+    -- A two-hander and a main/off-hand pair are competing loadouts.
+    ns.GetDB().bank, worn, bag = {{top.link}}, {[16] = old}, {main, off}
+    assert(scan(1).link == top.link)
+    profile.onlyBest = false
+    local better, alternative = scan(2)
+    assert(better.bank and alternative.partner and not alternative.needsBank)
+    profile.onlyBest, ns.GetDB().bank = true, {}
+
+    -- A single paired recommendation can supply both pieces. Complete
+    -- the exact pair after confirming the first swap, including in loot mode.
+    spec, primary = 261, 2
+    local function blade(id, bonus)
+        return item(id, "INVTYPE_WEAPON", {bonus}, {kind = 15})
+    end
+    local left, right = blade(308, 13658), blade(309, 13658)
+    worn, bag = {[16] = blade(310, 13657), [17] = blade(311, 13657)}, {left, right}
+    ns.Check("loot", {[left.guid] = true})
+    assert(#popup.items == 1 and row.item.partner)
+    local plan = row.item
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[plan.slot].guid == plan.guid and worn[plan.partner.slot].guid == plan.partner.guid)
+    assert(not popup:IsShown())
+    spec, primary = 62, 4
+
+    -- Only the two trinkets that complete Gladiator's Distinction belong
+    -- to this loot alert. Leave the unrelated, higher-level trinket in bags.
+    local unrelated = item(312, "INVTYPE_TRINKET", {13658})
+    worn, bag = {}, {a, b, unrelated}
+    ns.Check("loot", {[a.guid] = true})
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[13] == a and worn[14] == b and bag[3] == unrelated and not popup:IsShown())
+
+    -- Do not start a two-trinket set when its other half is in the bank.
+    ns.GetDB().bank = {{b.link}}
+    worn, bag = {}, {a, head}
+    slash("")
+    assert(not popup.equipAll:IsShown())
+    bag[3] = shoulder
+    slash("")
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[1] == head and worn[3] == shoulder and not worn[13] and not worn[14])
+    ns.Dismiss()
+    ns.GetDB().bank = {}
+
+    -- Shared unique-equipped limits apply across slots, including armor.
+    head.group, shoulder.group = 123, 123
+    worn, bag = {}, {head, shoulder}
+    slash("")
+    assert(#popup.items == 1 and not popup.equipAll:IsShown())
+    head.group, shoulder.group = nil, nil
+    local ring1 = item(313, "INVTYPE_FINGER", {13658})
+    local ring2 = item(314, "INVTYPE_FINGER", {13658})
+    bag = {ring1, ring2}
+    slash("")
+    assert(#popup.items == 2 and popup.items[1].slot == 11 and popup.items[2].slot == 12)
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[11] == ring1 and worn[12] == ring2 and not popup:IsShown())
+    worn, bag = {}, {}
+    ns.GetDB().bank = {{ring1.link, ring2.link, ring1.link}}
+    local firstRing, secondRing = scan(2)
+    assert(firstRing.bank and secondRing.bank and firstRing.slot ~= secondRing.slot)
+    ns.GetDB().bank = {}
+
+    -- Only the fourth tier piece can still bypass stat priority.
+    local function tier(id, loc)
+        return item(id, loc, {13658}, {set = 2055, stats = {ITEM_MOD_MASTERY_RATING_SHORT = 50}})
+    end
+    profile.usePriority, profile.priority = true, {"haste", "crit", "none"}
+    worn = {[5] = tier(315, "INVTYPE_CHEST"), [7] = tier(316, "INVTYPE_LEGS"), [10] = tier(317, "INVTYPE_HAND")}
+    bag = {tier(318, "INVTYPE_HEAD"), tier(319, "INVTYPE_SHOULDER"), back}
+    slash("")
+    expectAll(2)
+    popup.equipAll:OnClick()
+    flush()
+    assert(worn[1] and not worn[3] and worn[15] == back)
+    profile.usePriority, profile.priority = false, {}
+
+    -- Interrupt after one actual swap. Combat ending or unlocking a piece
+    -- must never resume a cancelled batch.
+    local function begin()
+        worn, bag = {}, {head, shoulder, chest}
+        slash("")
+        expectAll(3)
+    end
+    local function interrupt(stop)
+        begin()
+        local swap = EquipCursorItem
+        function EquipCursorItem(slot)
+            swap(slot)
+            EquipCursorItem = swap
+            stop()
+        end
+        popup.equipAll:OnClick()
+        flush()
+        assert(EquipCursorItem == swap and worn[1] == head and not worn[3] and not worn[5])
+        if combat then
+            combat = false
+            fire("PLAYER_REGEN_ENABLED")
+        end
+        shoulder.locked = nil
+        flush()
+        assert(not worn[3] and not worn[5] and not cursor)
+        ns.Dismiss()
+    end
+    interrupt(function() combat = true fire("PLAYER_REGEN_DISABLED") end)
+    interrupt(function() popup:Hide() end)
+    interrupt(function() shoulder.locked = true end)
+    interrupt(function() bag[2] = {link = shoulder.link, id = shoulder.id, guid = "other-shoulder"} end)
+    interrupt(function() fire("PLAYER_LEAVING_WORLD") end)
+
+    -- A bag event alone does not confirm an equip. Wait for the expected
+    -- item, then re-locate the remaining pieces if the bags were sorted.
+    begin()
+    local original, target, calls = EquipCursorItem, nil, 0
+    function EquipCursorItem(slot)
+        calls, target = calls + 1, slot
+        fire("BAG_UPDATE_DELAYED")
+    end
+    popup.equipAll:OnClick()
+    popup.equipAll:OnClick()
+    table.remove(timers, 1).run()
+    assert(calls == 1 and target == 1 and not next(worn))
+    EquipCursorItem = original
+    worn[1], bag[1], bag[2], bag[3] = head, nil, chest, shoulder
+    fire("PLAYER_EQUIPMENT_CHANGED", 1)
+    flush()
+    assert(worn[3] == shoulder and worn[5] == chest and not popup:IsShown())
+
+    -- Equipment requests can be rejected without an event. A timeout must
+    -- neither repeat the pickup nor let other swaps through.
+    begin()
+    calls = 0
+    function EquipCursorItem() calls = calls + 1 end
+    popup.equipAll:OnClick()
+    flush()
+    EquipCursorItem = original
+    assert(calls == 1 and not next(worn) and not cursor and popup.equipAll.enabled)
+    ns.Dismiss()
+    begin()
+    cursor = 9
+    popup.equipAll:OnClick()
+    flush()
+    assert(cursor == 9 and not next(worn))
+    cursor = nil
+    ns.Dismiss()
+end
 print("PvP scan, loot, equip, chat and popup integration passed.")

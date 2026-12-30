@@ -1,6 +1,6 @@
 local _, ns = ...
 local popup, timer, environment, levels, scan
-local onlyLoot, followUp
+local onlyLoot, followUp, batch
 local changes = CreateFrame("Frame")
 local pageSize = 5
 local prefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
@@ -44,7 +44,8 @@ local function clearCheck()
     if timer then timer:Cancel() end
     timer, environment, levels, onlyLoot, followUp = nil, nil, nil, nil, nil
     changes:UnregisterAllEvents()
-    if popup then popup.items = nil end
+    batch = nil
+    if popup then popup.items, popup.plan = nil, nil end
 end
 
 function ns.Dismiss()
@@ -77,8 +78,7 @@ local function firstEquipped()
     return other == followUp.expected
 end
 
-local function equip(row)
-    local item = row.item
+local function equipItem(item)
     if not item or item.missing or item.bank or item.needsBank or timer then return end
     if InCombatLockdown() or GetCursorInfo() then
         UIErrorsFrame:AddMessage("Leave combat and clear your cursor before equipping.", RED_FONT_COLOR:GetRGB())
@@ -89,11 +89,11 @@ local function equip(row)
         UIErrorsFrame:AddMessage("Item moved or locked. Check your bags.", RED_FONT_COLOR:GetRGB())
         return
     end
-    if item.finalStep and not firstEquipped() then return scan(0) end
-    if item.oldGUID ~= nil and equippedGUID(item.slot) ~= item.oldGUID then return scan(0) end
+    if item.finalStep and not firstEquipped() then return false end
+    if item.oldGUID ~= nil and equippedGUID(item.slot) ~= item.oldGUID then return false end
     local partner = item.partner
     if partner and (not item.guid or not partner.guid
-        or equippedGUID(partner.slot) ~= partner.oldGUID) then return scan(0) end
+        or equippedGUID(partner.slot) ~= partner.oldGUID) then return false end
     -- Crafted pieces with different stats can share the same name and ID.
     C_Container.PickupContainerItem(item.bag, item.index)
     if CursorHasItem() then
@@ -104,11 +104,48 @@ local function equip(row)
         }
         EquipCursorItem(item.slot)
         ClearCursor()
+        return true
     end
 end
 
+local function equip(row)
+    if not batch and equipItem(row.item) == false then scan(0) end
+end
+
+local function stopBatch(message)
+    batch = nil
+    changes:UnregisterEvent("PLAYER_REGEN_DISABLED")
+    if message then UIErrorsFrame:AddMessage(message, RED_FONT_COLOR:GetRGB()) end
+end
+
+local function equipAll()
+    if batch or timer or not popup.plan or #popup.plan < 2 then return end
+    if InCombatLockdown() or GetCursorInfo() then
+        UIErrorsFrame:AddMessage("Leave combat and clear your cursor before equipping.", RED_FONT_COLOR:GetRGB())
+        return
+    end
+    -- Freeze the click's choices. Later scans may relocate an item, but a
+    -- new drop or another copy with the same link must never replace it.
+    batch = {plan = popup.plan, index = 1}
+    changes:RegisterEvent("PLAYER_REGEN_DISABLED")
+    scan(0)
+end
+
+local function samePlan(plan)
+    for i = batch.index, #batch.plan do
+        local expected, actual = batch.plan[i], plan[i - batch.index + 1]
+        if not actual or expected.slot ~= actual.slot or expected.oldLink ~= actual.oldLink
+            or expected.item.oldGUID ~= actual.item.oldGUID
+            or expected.item.guid ~= actual.item.guid or expected.item.link ~= actual.item.link then return false end
+    end
+    -- A new drop cannot turn the last approved single into half of a pair.
+    local last = plan[#batch.plan - batch.index + 1].item
+    if last.partner or last.setMate then return false end
+    return true
+end
+
 local function ignore(item)
-    if not item or not ns.GetProfile().showIgnoreButton then return end
+    if batch or not item or not ns.GetProfile().showIgnoreButton then return end
     local id = C_Item.GetItemInfoInstant(item.link)
     if not id then return end
     GameTooltip:Hide()
@@ -150,6 +187,20 @@ local function draw(page)
     popup.upgrades:Hide()
     popup.checks:Hide()
     local top = 32
+    local count = #popup.plan
+    local showAll = batch ~= nil or count >= 2
+    popup.equipAll:SetShown(showAll)
+    if showAll then
+        popup.equipAll:SetEnabled(not batch)
+        popup.equipAll:SetText(batch and ("Equipping " .. batch.index .. "/" .. #batch.plan)
+            or ("Equip Best (" .. count .. ")"))
+    end
+    local function placeAll()
+        if not showAll then return end
+        popup.equipAll:SetPoint("TOP", 0, -top - 3)
+        top = top + 34
+        showAll = false
+    end
     popup.prev:SetShown(pages > 1)
     popup.next:SetShown(pages > 1)
     popup.prev:SetEnabled(page > 1)
@@ -160,6 +211,7 @@ local function draw(page)
         row.item = item
         row:SetShown(item ~= nil)
         if item then
+            if item.missing then placeAll() end
             -- Repeat the current section heading when a list spans pages.
             if hasChecks then
                 local header = item.missing and popup.checks or popup.upgrades
@@ -183,17 +235,20 @@ local function draw(page)
             if partner then row.second.text:SetText("2. " .. piece(partner)) end
             row.ignore:SetShown(showIgnore)
             row.ignoreSecond:SetShown(showIgnore and partner ~= nil)
+            row.ignore:SetEnabled(not batch)
+            row.ignoreSecond:SetEnabled(not batch)
             row.action:SetPoint("LEFT", 326, partner and 14 or 0)
             row.action:SetShown(not item.missing and not item.finalStep)
             local bank = item.bank or item.needsBank
             row.action:SetText(bank and "Bank" or (partner and "Equip 1/2" or "Equip"))
-            row.action:SetEnabled(not bank and not item.missing)
+            row.action:SetEnabled(not batch and not bank and not item.missing)
             row.finish:SetPoint("LEFT", 326, partner and -14 or 0)
             row.finish:SetShown(partner ~= nil or item.finalStep == true)
-            row.finish:SetEnabled(item.finalStep == true)
+            row.finish:SetEnabled(not batch and item.finalStep == true)
             if GameTooltip:IsOwned(row) then tooltip(row, partner and row.second:IsMouseOver()) end
         end
     end
+    placeAll()
     popup:SetHeight(top + 10 + (pages > 1 and 32 or 0))
     popup:Show()
 end
@@ -234,6 +289,16 @@ local function createPopup(frame)
     frame.upgrades:SetText("PvP gear upgrades")
     frame.checks = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     frame.checks:SetText("Additional checks")
+    frame.equipAll = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    frame.equipAll:SetSize(136, 24)
+    frame.equipAll:SetScript("OnClick", equipAll)
+    frame.equipAll:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Equip the best available upgrades from all pages")
+        GameTooltip_AddNormalLine(GameTooltip, "Includes weapon and trinket recommendations, even if their PvP item level is lower. Close this window to stop.")
+        GameTooltip:Show()
+    end)
+    frame.equipAll:SetScript("OnLeave", function() GameTooltip:Hide() end)
     table.insert(UISpecialFrames, frame:GetName())
     frame:SetScript("OnHide", function(self)
         -- Escape hides the frame directly. Cancel pending refreshes as well.
@@ -300,21 +365,25 @@ local function createPopup(frame)
 end
 
 local windows = {}
-local function showPopup(items, page)
+local function showPopup(items, page, plan)
     local previous = popup
     popup = ns.SkinWindow(windows, ns.GetProfile().skin, UIParent, "PvPGearCheckerPopup", createPopup)
     if previous and previous ~= popup then
         popup:ClearAllPoints()
         popup:SetPoint(previous:GetPoint())
-        previous.items = nil
+        previous.items, previous.plan = nil, nil
         previous:Hide()
     end
-    popup.items = items
+    popup.items, popup.plan = items, plan
     draw(page)
 end
 
 function ns.RefreshPopupSkin()
-    if popup and popup.items then showPopup(popup.items, popup.page) end
+    if popup and popup.items then showPopup(popup.items, popup.page, popup.plan) end
+end
+
+local function retryScan(attempt)
+    timer = C_Timer.NewTimer(0.15 * 2 ^ attempt, function() scan(attempt + 1) end)
 end
 
 scan = function(attempt)
@@ -324,17 +393,31 @@ scan = function(attempt)
     if onlyLoot and not profile.newLoot then return ns.Dismiss() end
     local weaponsOnly = environment == "weapons"
     if (onlyLoot or weaponsOnly or (popup and popup.items)) and InCombatLockdown() then
+        if batch then stopBatch() end
         changes:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
+    end
+    if batch and batch.waiting then
+        local step = batch.plan[batch.index]
+        if equippedGUID(step.slot) == step.item.guid then
+            batch.index = batch.index + 1
+            batch.waiting = nil
+            if batch.index > #batch.plan then stopBatch() end
+        elseif attempt < 4 then
+            -- Bag events can precede the actual equipment change. Never
+            -- issue another pickup until this exact swap is confirmed.
+            return retryScan(attempt)
+        else
+            stopBatch("Equip Best stopped. The last swap could not be confirmed.")
+        end
     end
     -- The partner can be older than the new loot. Only include it once
     -- the exact first item is equipped and the second swap is still legal.
     local confirmed = firstEquipped()
-    local items, pending = ns.Scan(profile, levels, onlyLoot, confirmed and followUp, weaponsOnly)
+    local items, pending, worn = ns.Scan(profile, levels, onlyLoot, confirmed and followUp, weaponsOnly)
     if (pending or confirmed == nil) and attempt < 4 then
         -- Item and tooltip data may arrive after the loading screen.
-        timer = C_Timer.NewTimer(0.15 * 2 ^ attempt, function() scan(attempt + 1) end)
-        return
+        return retryScan(attempt)
     end
     if environment == "manual" and not (popup and popup.items) then
         if pending then
@@ -348,7 +431,10 @@ scan = function(attempt)
             end
         end
     end
-    if #items == 0 then return ns.Dismiss() end
+    if #items == 0 then
+        if batch then stopBatch("Equip Best stopped. The remaining items are no longer available.") end
+        return ns.Dismiss()
+    end
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
             if item.partner then
@@ -375,7 +461,21 @@ scan = function(attempt)
     changes:RegisterEvent("BAG_UPDATE_DELAYED")
     if profile.checks.tier and not onlyLoot then changes:RegisterEvent("CURRENCY_DISPLAY_UPDATE") end
     if items[#items].missing then changes:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
-    showPopup(items, popup and popup.items and popup.page or 1)
+    local plan = ns.EquipPlan(items, worn, profile.ignoredSlots, inPlace)
+    if batch and (pending or (followUp and not confirmed) or not samePlan(plan) or GetCursorInfo()) then
+        stopBatch("Equip Best stopped. Check your gear and bags.")
+    end
+    showPopup(items, popup and popup.items and popup.page or 1, plan)
+    if batch then
+        batch.waiting = true
+        if not equipItem(plan[1].item) then
+            stopBatch("Equip Best stopped. The next item could not be equipped.")
+            draw(popup.page)
+        elseif batch and not timer then
+            -- Some unsuccessful pickups produce no equipment event.
+            retryScan(0)
+        end
+    end
 end
 
 function ns.Check(key, newLoot)
@@ -404,6 +504,10 @@ changes:SetScript("OnEvent", function(self, event, id)
     if event == "CURRENCY_DISPLAY_UPDATE" and id and id ~= ns.catalystCurrency then return end
     if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_LEAVING_WORLD" then
         ns.Dismiss()
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        stopBatch()
+        popup.equipAll:Hide()
+        self:RegisterEvent("PLAYER_REGEN_ENABLED")
     elseif event == "PLAYER_REGEN_ENABLED" then
         self:UnregisterEvent(event)
         if not timer then scan(0) end

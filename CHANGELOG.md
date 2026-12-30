@@ -1,4 +1,8 @@
 # Changelog
+## 1.1.1
+Added **Equip Best** to the pop-up when you have two or more eligible pieces in your bags.
+Added **Only show best upgrades** beside Ignored items, enabled by default for pop-up and chat alerts.
+
 ## 1.1.0
 Changing spec now flags incompatible weapons.
 Dual-wield checks now choose the best combination for both hands and recheck your gear between swaps.

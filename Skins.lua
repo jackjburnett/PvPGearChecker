@@ -79,6 +79,7 @@ local function nativeSkin(frame, kind, api)
             api.Font(row.detail)
         end
     end
+    button(frame.equipAll)
     button(frame.prev)
     button(frame.next)
 end

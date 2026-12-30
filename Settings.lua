@@ -99,6 +99,11 @@ local function buildItemControls()
     local showIgnore = checkbox("Enable ignore button", 126, ignoredTop - 6, function(checked)
         ns.GetProfile().showIgnoreButton = checked
     end)
+    local onlyBest = checkbox("Only show best upgrades", 316, ignoredTop - 6, function(checked)
+        ns.GetProfile().onlyBest = checked
+    end)
+    tooltip(onlyBest, "Only show best upgrades",
+        "Show the best upgrade for each slot from your bags and character bank. Additional checks stay visible.")
     label("Enter an item ID or focus the field and Shift-click an item. All copies share the same ID.",
         12, ignoredTop + 20, "GameFontHighlight")
 
@@ -155,9 +160,11 @@ local function buildItemControls()
     end
 
     local function refresh()
+        local profile = ns.GetProfile()
         input:SetText("")
         input:ClearFocus()
-        showIgnore:SetChecked(ns.GetProfile().showIgnoreButton == true)
+        showIgnore:SetChecked(profile.showIgnoreButton == true)
+        onlyBest:SetChecked(profile.onlyBest)
         panel:RefreshIgnoredItems()
     end
 
