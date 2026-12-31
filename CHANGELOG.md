@@ -1,4 +1,8 @@
 # Changelog
+## 1.2.0
+Settings page overhaul, with new settings for chat added.
+Weapon choices and stat priorities are now saved per spec.
+
 ## 1.1.1
 Added **Equip Best** to the pop-up when you have two or more eligible pieces in your bags.
 Added **Only show best upgrades** beside Ignored items, enabled by default for pop-up and chat alerts.

@@ -4,12 +4,12 @@ ns.slots = {
     { 1, "Head" }, { 2, "Neck" }, { 3, "Shoulders" }, { 15, "Back" },
     { 5, "Chest" }, { 9, "Wrists" }, { 10, "Hands" }, { 6, "Waist" },
     { 7, "Legs" }, { 8, "Feet" }, { 11, "Ring 1" }, { 12, "Ring 2" },
-    { 13, "Trinket 1" }, { 14, "Trinket 2" }, { 16, "Main hand" }, { 17, "Off hand" },
+    { 13, "Trinket 1" }, { 14, "Trinket 2" }, { 16, "Main Hand" }, { 17, "Off Hand" },
 }
 
 function ns.GetDB()
     if not PvPGearCheckerDB then
-        PvPGearCheckerDB = { perSpec = false, profiles = {}, bank = {} }
+        PvPGearCheckerDB = { profiles = {}, bank = {} }
     end
     return PvPGearCheckerDB
 end
@@ -23,18 +23,36 @@ end
 
 function ns.GetProfile()
     local db = ns.GetDB()
-    local key = db.perSpec and ns.GetActiveSpec() or "character"
+    -- Adopt the last active profile once for players who used separate
+    -- profiles. Keep every saved table intact, including its stat choices.
+    if db.perSpec then
+        local id = ns.GetActiveSpec()
+        if id > 0 then
+            if db.profiles[id] and db.profiles[id].mode then db.sharedProfile = id end
+            db.perSpec = nil
+        end
+    end
+    local key = db.sharedProfile or "character"
     if not db.profiles[key] then
         db.profiles[key] = {
             mode = "popup", environments = {}, ignoredItems = {}, ignoredSlots = {},
-            usePriority = false, priority = {},
         }
     end
     -- Fill missing defaults without overriding a player's opt-outs.
     local profile = db.profiles[key]
     if profile.newLoot == nil then profile.newLoot = true end
     if profile.onlyBest == nil then profile.onlyBest = true end
-    if profile.tierIgnoresPriority == nil then profile.tierIgnoresPriority = true end
+    profile.ignoredSlots = profile.ignoredSlots or {}
+    if profile.ignoreSpecificSlots == nil then
+        -- Older profiles can contain unchecked entries as well as active ones.
+        profile.ignoreSpecificSlots = false
+        for _, slot in ipairs(ns.slots) do
+            if profile.ignoredSlots[slot[1]] then
+                profile.ignoreSpecificSlots = true
+                break
+            end
+        end
+    end
     local checks = profile.checks or {}
     if checks.tier == nil then checks.tier = true end
     if checks.enchants == nil then checks.enchants = true end
@@ -42,6 +60,34 @@ function ns.GetProfile()
     if checks.sockets == nil then checks.sockets = true end
     profile.checks = checks
     return profile
+end
+
+-- Turning off the filter leaves the player's selections available for later.
+local noSlots = {}
+function ns.ActiveIgnoredSlots(profile)
+    return profile.ignoreSpecificSlots and profile.ignoredSlots or noSlots
+end
+
+-- A former character-wide priority is a starting point for each spec.
+-- Copy the choices so editing one spec never changes another's defaults.
+function ns.StatSettings(specID)
+    local db = ns.GetDB()
+    local id = specID or ns.GetActiveSpec()
+    local stats = db.profiles[id]
+    if not stats then
+        local source = not db.sharedProfile and db.profiles.character or {}
+        local picks = source.priority or {}
+        stats = {
+            usePriority = source.usePriority == true,
+            priority = {picks[1], picks[2], picks[3]},
+            tierIgnoresPriority = source.tierIgnoresPriority ~= false,
+        }
+        db.profiles[id] = stats
+    end
+    if not stats.priority then stats.priority = {} end
+    if stats.priority[3] == nil then stats.priority[3] = "none" end
+    if stats.tierIgnoresPriority == nil then stats.tierIgnoresPriority = true end
+    return stats
 end
 
 -- Bank contents are unavailable in a match. Store only gear links, with their

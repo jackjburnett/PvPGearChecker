@@ -150,14 +150,16 @@ for file in io.lines("PvPGearChecker.toc") do
     if path then assert(loadfile(path))("PvPGearChecker", ns) end
 end
 local profile = ns.GetProfile()
+local priorities = ns.StatSettings()
+assert(not priorities.priority[1] and not priorities.priority[2] and priorities.priority[3] == "none")
 assert(profile.newLoot and profile.checks.tier and profile.checks.sockets)
-assert(profile.onlyBest)
+assert(profile.onlyBest and not profile.simplifyOutputs)
 profile.onlyBest = false
 assert(ns.GetProfile().onlyBest == false)
-ns.GetDB().perSpec = true
-assert(ns.GetProfile().onlyBest == true)
-ns.GetDB().perSpec = false
-assert(ns.GetProfile().onlyBest == false)
+spec = 63
+assert(ns.GetProfile() == profile and not ns.GetProfile().onlyBest)
+assert(ns.StatSettings() ~= priorities)
+spec = 62
 profile.onlyBest = true
 profile.newLoot, profile.checks.tier = false, false
 assert(not ns.GetProfile().newLoot and not ns.GetProfile().checks.tier)
@@ -168,6 +170,16 @@ local function scan(n, fresh)
     assert(not pending and #rows == n, "expected " .. n .. " got " .. #rows)
     return unpack(rows)
 end
+local slash = SlashCmdList.PVPGEARCHECKER
+local function chat(simple)
+    local lines, say, mode, previous = {}, print, profile.mode, profile.simplifyOutputs
+    profile.mode = "chat"
+    if simple ~= nil then profile.simplifyOutputs = simple end
+    print = function(s) lines[#lines+1] = s end
+    slash("check")
+    print, profile.mode, profile.simplifyOutputs = say, mode, previous
+    return lines
+end
 
 -- Complete weapon combinations, including a lower-level partner, with the
 -- same data going through all filters and PvP scaling code as in game.
@@ -177,15 +189,24 @@ local off = item(3, held, {13659})
 local top = item(4, staff, {13658})
 worn[16], bag[1] = old, main
 scan(0)
+assert(chat(true)[1] == "PvGC: No PvP item level upgrades found.")
+assert(chat(false)[1] == "PvP Gear Checker  No PvP item level upgrades found.")
 bag[2] = off
 local pair = scan(1)
 assert(pair.partner.link == off.link and pair.old == 331 and pair.level == 337.5)
+local pairChat = chat(true)
+assert(#pairChat == 1 and pairChat[1] == "PvGC: " .. main.link .. " + " .. off.link .. " +6.5 PvP ilvl")
 scan(0, {unrelated = true})
 scan(1, {[main.guid] = true})
 scan(1, {[off.guid] = true})
 profile.ignoredItems[off.id] = true
 scan(0)
-profile.ignoredItems[off.id], profile.ignoredSlots[17] = nil, true
+assert(profile.ignoreSpecificSlots == false)
+profile.ignoredSlots[17] = true
+scan(0) -- Individual item ignores still apply while slot filtering is off.
+profile.ignoredItems[off.id] = nil
+assert(scan(1).partner.link == off.link)
+profile.ignoreSpecificSlots = true
 scan(0)
 profile.ignoredSlots[17] = nil
 main.group, off.group = 111, 111
@@ -202,6 +223,7 @@ scan(0)
 main.blocked = nil
 ns.GetDB().bank, bag[2] = {{off.link}}, nil
 assert(scan(1).needsBank)
+assert(chat(true)[1]:find("(Bank) " .. off.link, 1, true))
 ns.GetDB().bank = {}
 worn[16], worn[17], bag = main, off, {top}
 local upgrade = scan(1)
@@ -217,11 +239,11 @@ worn[16], bag = main, {old}
 scan(0) -- A lone 344 main hand is not a 172 pair.
 
 -- Both settings and slash-command entry points should survive this update.
-local slash = SlashCmdList.PVPGEARCHECKER
 slash("options")
 assert(opened == 19)
 slash("skin")
 assert(PvPGearCheckerSkinPicker:IsShown())
+assert(PvPGearCheckerSkinPicker.preview.rows[1].detail.text:match("331%s*>%s*344$"))
 ns.CloseSkinPicker()
 worn[16], bag = old, {off}
 fire("PLAYER_ENTERING_WORLD")
@@ -284,7 +306,7 @@ popup:Hide()
 assert(not popup.items)
 
 -- A lower-level dagger can fix the equipped main hand after changing spec.
--- A manual override or disabled defaults must not manufacture a downgrade.
+-- A manual override must not manufacture a downgrade.
 do
     spec, primary = 261, 2
     local function dagger(id, bonus, guid)
@@ -312,11 +334,13 @@ do
     assert(popup:IsShown() and row.item.slot == 16 and row.item.link == low.link)
     assert(row.detail.text:find("Incompatible weapon", 1, true) and row.action.enabled)
     ns.Dismiss()
+    local fix = chat(true)[1]
+    assert(fix:find(low.link, 1, true) and fix:lower():find("incompatible weapon", 1, true) and not fix:find("+", 1, true))
     scan(0, {unrelated = true})
     local settings = ns.WeaponSettings(spec)
-    settings.auto = false
-    scan(0)
-    settings.auto, settings.manual = true, true
+    settings.auto = false -- Saved before 1.2.0. Defaults always apply now.
+    assert(scan(1).link == low.link)
+    settings.manual = true
     ns.SetWeaponSelection(spec, 16, 7)
     ns.SetWeaponSelection(spec, 16, 15)
     scan(0)
@@ -406,12 +430,8 @@ do
     restricted.group = nil
     assert(not scan(1).partner) -- No pointless sidegrade when both pieces are legal.
     restricted.group = 155
-    local message, say = nil, print
-    profile.mode = "chat"
-    print = function(s) message = s end
-    slash("")
-    print, profile.mode = say, "popup"
-    assert(message:find("1. Off hand", 1, true) and message:find("2. Main hand", 1, true))
+    local message = chat()[1]
+    assert(message:find("1. Off Hand", 1, true) and message:find("2. Main Hand", 1, true))
     slash("")
     assert(row.item.slot == 17 and row.item.partner.slot == 16)
     row.action:OnClick()
@@ -436,13 +456,19 @@ do
     local helm = item(201, "INVTYPE_HEAD", {13658}, {set = 2055, stats = {ITEM_MOD_MASTERY_RATING_SHORT = 45}})
     local current = item(202, "INVTYPE_HEAD", {13657})
     worn, bag = {[1] = current}, {helm}
-    profile.usePriority, profile.priority = true, {"haste", "crit", "none"}
-    assert(profile.tierIgnoresPriority and not profile.checks.tier)
+    priorities.usePriority, priorities.priority = true, {"haste", "crit", "none"}
+    assert(priorities.tierIgnoresPriority and not profile.checks.tier)
     assert(scan(1).link == helm.link)
-    profile.tierIgnoresPriority = false
+    assert(chat(true)[1] == "PvGC: " .. helm.link .. " +13 PvP ilvl")
+    assert(chat()[1]:find("331  >  344", 1, true))
+    priorities.tierIgnoresPriority = false
     scan(0)
-    assert(not ns.GetProfile().tierIgnoresPriority)
-    profile.tierIgnoresPriority = true
+    assert(not ns.StatSettings().tierIgnoresPriority)
+    spec = 63
+    scan(1)
+    spec = 62
+    scan(0)
+    priorities.tierIgnoresPriority = true
     profile.ignoredSlots[1] = true
     scan(0)
     profile.ignoredSlots[1] = nil
@@ -464,7 +490,7 @@ do
     assert(scan(1).bank)
     worn[10] = item(207, "INVTYPE_HAND", {13658}, {set = 2055})
     scan(0)
-    ns.GetDB().bank, profile.usePriority, profile.priority = {}, false, {}
+    ns.GetDB().bank, priorities.usePriority, priorities.priority = {}, false, {}
 end
 
 -- A new item must contribute to the upgrade. Never surface older unrelated
@@ -477,6 +503,13 @@ tokens = 1
 scan(0, {[bag[2].guid] = true})
 assert(scan(1, {[main.guid] = true}).slot == 16)
 bag = {}
+profile.ignoredSlots[1] = true
+assert(scan(1).slot == 6)
+profile.ignoreSpecificSlots = false
+scan(2)
+profile.ignoreSpecificSlots = true
+assert(scan(1).slot == 6)
+profile.ignoredSlots[1] = nil
 local head, waist = scan(2)
 assert(head.catalyst and head.catalyst.tierCount == 0 and not waist.catalyst)
 assert(head.missing == "Missing socket (Venomous Jeweler's Setting) and tier")
@@ -489,15 +522,13 @@ fire("CURRENCY_DISPLAY_UPDATE", 3465)
 flush()
 assert(not popup.rows[1].item.catalyst)
 ns.Dismiss()
-profile.mode = "chat"
-local lines, say = {}, print
-print = function(s) lines[#lines+1] = s end
-slash("check")
-print = say
+local lines = chat()
 assert(#lines == 2 and lines[2]:find(waist.missing, 1, true) and not lines[2]:find("Use Miasmic"))
-profile.mode = "popup"
+local simple = chat(true)
+assert(#simple == 2 and simple[2] == "PvGC: " .. waist.link .. " " .. waist.missing)
 profile.checks.enchants, tokens = true, 1
 assert(scan(2).missing == "Missing enchant, socket (Venomous Jeweler's Setting) and tier")
+assert(chat(true)[1]:find("Missing enchant, socket (Venomous Jeweler's Setting) and tier", 1, true))
 profile.checks.enchants, tokens = false, 0
 
 -- Keep set protection, converted pieces, ordinary ilvl exclusion and gems.
@@ -505,7 +536,11 @@ local a = item(9, "INVTYPE_TRINKET", {13657}, {set = 1458})
 local b = item(10, "INVTYPE_TRINKET", {13657}, {set = 1458})
 worn, bag = {[13] = a, [14] = b}, {item(11, "INVTYPE_TRINKET", {13658})}
 scan(0)
-worn[14], bag = nil, {b}
+worn[14], bag = bag[1], {b}
+local setLine = chat(true)[1]
+assert(setLine:find(b.link, 1, true) and setLine:find("Gladiator's Distinction", 1, true)
+    and not setLine:find("+", 1, true))
+worn[14] = nil
 assert(scan(1).forSet)
 worn, bag = {}, {a, b}
 ns.Check("loot", {[a.guid] = true})
@@ -584,21 +619,25 @@ do
     local runner = item(320, "INVTYPE_HEAD", {13658}, {
         stats = {ITEM_MOD_HASTE_RATING_SHORT = 40, ITEM_MOD_MASTERY_RATING_SHORT = 25}})
     head.stats = {ITEM_MOD_HASTE_RATING_SHORT = 40, ITEM_MOD_CRIT_RATING_SHORT = 25}
-    profile.usePriority, profile.priority = true, {"haste", "crit", "mastery"}
-    worn, bag = {}, {runner, head}
-    local output, say = {}, print
-    print = function(line) output[#output+1] = line end
-    profile.mode = "chat"
-    slash("")
-    print, profile.mode = say, "popup"
+    -- Two saved priorities activate the filter without opening Settings.
+    priorities.usePriority, priorities.priority = true, {"haste", "crit"}
+    worn, bag = {}, {runner}
+    scan(0)
+    assert(priorities.priority[3] == "none")
+    priorities.priority[3] = "mastery"
+    assert(scan(1).link == runner.link and priorities.priority[3] == "mastery")
+    bag = {runner, head}
+    local output = chat()
     assert(#output == 1 and output[1]:find(head.link, 1, true))
+    local concise = chat(true)
+    assert(#concise == 1 and concise[1]:find(head.link, 1, true))
     profile.showIgnoreButton = true
     slash("")
     assert(#popup.items == 1 and row.item.link == head.link)
     row.ignore:OnClick()
     assert(#popup.items == 1 and row.item.link == runner.link)
     profile.showIgnoreButton, profile.ignoredItems[head.id] = false, nil
-    profile.usePriority, profile.priority, head.stats = false, {}, nil
+    priorities.usePriority, priorities.priority, head.stats = false, {}, nil
     ns.Dismiss()
 
     -- A two-hander and a main/off-hand pair are competing loadouts.
@@ -660,12 +699,18 @@ do
     local ring1 = item(313, "INVTYPE_FINGER", {13658})
     local ring2 = item(314, "INVTYPE_FINGER", {13658})
     bag = {ring1, ring2}
+    profile.ignoredSlots[12] = true
+    slash("")
+    assert(#popup.items == 1 and not popup.equipAll:IsShown())
+    profile.ignoreSpecificSlots = false
     slash("")
     assert(#popup.items == 2 and popup.items[1].slot == 11 and popup.items[2].slot == 12)
     expectAll(2)
     popup.equipAll:OnClick()
     flush()
     assert(worn[11] == ring1 and worn[12] == ring2 and not popup:IsShown())
+    assert(profile.ignoredSlots[12])
+    profile.ignoredSlots[12], profile.ignoreSpecificSlots = nil, true
     worn, bag = {}, {}
     ns.GetDB().bank = {{ring1.link, ring2.link, ring1.link}}
     local firstRing, secondRing = scan(2)
@@ -676,7 +721,7 @@ do
     local function tier(id, loc)
         return item(id, loc, {13658}, {set = 2055, stats = {ITEM_MOD_MASTERY_RATING_SHORT = 50}})
     end
-    profile.usePriority, profile.priority = true, {"haste", "crit", "none"}
+    priorities.usePriority, priorities.priority = true, {"haste", "crit", "none"}
     worn = {[5] = tier(315, "INVTYPE_CHEST"), [7] = tier(316, "INVTYPE_LEGS"), [10] = tier(317, "INVTYPE_HAND")}
     bag = {tier(318, "INVTYPE_HEAD"), tier(319, "INVTYPE_SHOULDER"), back}
     slash("")
@@ -684,7 +729,7 @@ do
     popup.equipAll:OnClick()
     flush()
     assert(worn[1] and not worn[3] and worn[15] == back)
-    profile.usePriority, profile.priority = false, {}
+    priorities.usePriority, priorities.priority = false, {}
 
     -- Interrupt after one actual swap. Combat ending or unlocking a piece
     -- must never resume a cancelled batch.

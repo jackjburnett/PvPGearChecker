@@ -2,16 +2,18 @@
 
 Forgot to put your PvP gear back on? PvP Gear Checker checks when you enter a PvP match and alerts you if an item has a higher PvP item level than what you're wearing.
 
-Type **/pvgc** to check your gear anytime. For one-click checks, enable the **Minimap button** in settings.
+Type **/pvgc** to check your gear anytime. For one-click checks, enable **Show Minimap Button** in settings.
 
-Type **/pvgc options** or open **Settings → AddOns → PvP Gear Checker** to:
-- Choose if upgrades are shown in chat or as a pop-up.
-- Toggle checks separately for 2v2, 3v3, Solo Shuffle, Battleground Blitz, rated battlegrounds, regular battlegrounds, epic battlegrounds, arena skirmishes, brawls, duels, and new loot.
-- Toggle **Additional Checks** for missing enchants, empty gem sockets, missing Jeweller's sockets, and missing tier conversions.
-- Ignore slots or specific items. You can also add an **Ignore** button to the pop-up.
-- Share settings across your character or keep them separate for each spec.
-- Turn on the optional stat filter to skip off-spec gear. Items with secondary stats need your first choice.
-- Keep your spec's recommended weapons or enable **Manual filter** to choose multiple weapon types per hand.
+Type **/pvgc options** or open **Settings → AddOns → PvP Gear Checker** to customise your checks.
+
+- Choose chat or pop-up alerts. Both share **Show Best Upgrades Only**.
+- In **Chat Options**, enable **Compact Chat Messages** for short alerts like `PvGC: [Item] +13 PvP ilvl`. In **Pop-up Options**, pick a skin or enable **Show Ignore Button**.
+- Toggle checks separately for each arena and battleground mode, brawls and duels. Hover over a shortened label to see the full name. **PvP Loot** checks purchases, rewards and drops.
+- Use **Additional Checks** to spot missing enchants, empty gem sockets, gear that can take an extra socket, and available Catalyst conversions.
+- Under **Ignored Gear**, turn on **Ignore Specific Slots** to choose slots to skip. Turning it off keeps your selections. You can ignore individual items separately.
+- Weapon choices and stat priorities are saved automatically for each spec. All other settings are shared across your character.
+- Turn on **Use Stat Priority** and choose two stats to filter off-spec gear. The third defaults to **None**. **Prioritise Tier Bonuses** allows upgrades towards your two-piece or four-piece bonus even if the stats don't match.
+- Weapon checks use your spec's defaults automatically. Enable **Custom Weapon Types** to choose one or more weapon types for either hand.
 
 Type **/pvgc skin** to change the look of the gear check pop-up using skins from installed addons.
 

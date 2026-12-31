@@ -1,14 +1,14 @@
 local _, ns = ...
 
 ns.environments = {
-    { "arena2", "2v2 Arena" },
-    { "arena3", "3v3 Arena" },
-    { "shuffle", "Solo Shuffle" },
-    { "blitz", "Battleground Blitz" },
-    { "ratedBG", "Rated Battlegrounds" },
-    { "battleground", "Battlegrounds" },
-    { "epicBG", "Epic Battlegrounds" },
-    { "skirmish", "Arena Skirmishes" },
+    { "arena2", "2v2s", "Rated 2v2 Arena" },
+    { "arena3", "3v3s", "Rated 3v3 Arena" },
+    { "shuffle", "Solo", "Solo Shuffle" },
+    { "skirmish", "Skirmish", "Arena Skirmishes" },
+    { "battleground", "BGs", "Regular Battlegrounds" },
+    { "epicBG", "Epic BGs", "Epic Battlegrounds" },
+    { "ratedBG", "Rated", "Rated Battlegrounds" },
+    { "blitz", "Blitz", "Battleground Blitz" },
     { "brawl", "Brawls" },
     { "duel", "Duels" },
 }

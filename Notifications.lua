@@ -3,12 +3,26 @@ local popup, timer, environment, levels, scan
 local onlyLoot, followUp, batch
 local changes = CreateFrame("Frame")
 local pageSize = 5
-local prefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
+local fullPrefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvP Gear Checker") .. "  "
+local shortPrefix = NORMAL_FONT_COLOR:WrapTextInColorCode("PvGC:") .. " "
 local labels = {}
 for _, entry in ipairs(ns.slots) do labels[entry[1]] = entry[2] end
 
 local function piece(item)
     return (item.bank and "(Bank) " or "") .. item.link
+end
+
+local function simpleMessage(item)
+    local links = piece(item)
+    if item.missing then return links .. " " .. item.missing end
+    if item.partner then links = links .. " + " .. piece(item.partner) end
+    -- The scanner already compares both hands as one average. Set and
+    -- compatibility recommendations can be worthwhile even at a lower level.
+    local gain = item.level - item.old
+    if gain > 0 then links = links .. " +" .. gain .. " PvP ilvl" end
+    if item.forSet then return links .. " (Gladiator's Distinction)" end
+    if item.fixes and item.fixes > 0 then return links .. " (Replaces incompatible weapon)" end
+    return links
 end
 
 local function catalystHint(balance)
@@ -286,9 +300,9 @@ local function createPopup(frame)
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame.upgrades = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    frame.upgrades:SetText("PvP gear upgrades")
+    frame.upgrades:SetText("PvP Gear Upgrades")
     frame.checks = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    frame.checks:SetText("Additional checks")
+    frame.checks:SetText("Additional Checks")
     frame.equipAll = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     frame.equipAll:SetSize(136, 24)
     frame.equipAll:SetScript("OnClick", equipAll)
@@ -419,6 +433,8 @@ scan = function(attempt)
         -- Item and tooltip data may arrive after the loading screen.
         return retryScan(attempt)
     end
+    local compact = profile.mode == "chat" and profile.simplifyOutputs
+    local prefix = compact and shortPrefix or fullPrefix
     if environment == "manual" and not (popup and popup.items) then
         if pending then
             print(prefix .. "Some items couldn't be checked. Try /pvgc again shortly.")
@@ -437,7 +453,9 @@ scan = function(attempt)
     end
     if profile.mode == "chat" then
         for _, item in ipairs(items) do
-            if item.partner then
+            if compact then
+                print(prefix .. simpleMessage(item))
+            elseif item.partner then
                 print(prefix .. "1. " .. labels[item.slot] .. " " .. piece(item) .. "   2. "
                     .. labels[item.partner.slot] .. " " .. piece(item.partner) .. "   " .. detail(item, true))
             else
@@ -461,7 +479,7 @@ scan = function(attempt)
     changes:RegisterEvent("BAG_UPDATE_DELAYED")
     if profile.checks.tier and not onlyLoot then changes:RegisterEvent("CURRENCY_DISPLAY_UPDATE") end
     if items[#items].missing then changes:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
-    local plan = ns.EquipPlan(items, worn, profile.ignoredSlots, inPlace)
+    local plan = ns.EquipPlan(items, worn, ns.ActiveIgnoredSlots(profile), inPlace)
     if batch and (pending or (followUp and not confirmed) or not samePlan(plan) or GetCursorInfo()) then
         stopBatch("Equip Best stopped. Check your gear and bags.")
     end

@@ -36,7 +36,7 @@ local count = 0
 for id, sample in pairs(presets) do
     count = count + 1
     local settings = ns.WeaponSettings(id)
-    assert(settings.auto and settings.manual == false)
+    assert(settings.auto == nil and settings.manual == false)
     for slot = 16, 17 do
         local group = assert(ns.WeaponGroup(id, slot))
         local choices = {}
@@ -88,10 +88,16 @@ ns.SetWeaponSelection(261, 16, nil)
 expect(13, 17)
 expect(15, 16, 17)
 expect(7)
+-- The retired checkbox cannot bypass defaults, even on old profiles.
 subtlety.auto = false
-expect(7, 16)
+expect(7)
+expect(13, 17)
 subtlety.manual = false
-expect(7, 16, 17)
+expect(7)
+expect(13)
+expect(15, 16, 17)
+subtlety.manual = true
+expect(13, 17)
 
 grip = false
 assert(#filter(72, 7) == 2 and not filter(72, 8))

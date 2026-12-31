@@ -23,7 +23,7 @@ local function group(title, choices)
     return {title = title, choices = choices, allowed = allowed}
 end
 
-local none = group("Two-handed", {})
+local none = group("Not Applicable", {})
 local daggers = group("Daggers", {dagger})
 local rogueOff = {dagger, sword, axe, mace, fist}
 local oneHand = group("One-handed", {sword, axe, mace})
@@ -107,7 +107,7 @@ function ns.WeaponChoices(specID, slot)
     return hands and hands[slot - 15]
 end
 
--- Keep the toggles and selections per spec even when other settings are shared.
+-- Keep manual choices per spec, including when the filter is switched off.
 function ns.WeaponSettings(specID)
     local db = ns.GetDB()
     db.weaponTypes = db.weaponTypes or {}
@@ -116,7 +116,6 @@ function ns.WeaponSettings(specID)
         spec = {}
         db.weaponTypes[specID] = spec
     end
-    if spec.auto == nil then spec.auto = true end
     if spec.manual == nil then spec.manual = false end
     return spec
 end
@@ -145,13 +144,12 @@ local main, off = {16}, {17}
 local function allows(specID, spec, slot, kind)
     local selected = spec.manual and ns.WeaponSelection(specID, slot)
     if selected then return selected[kind] end
-    return not spec.auto or ns.WeaponGroup(specID, slot).allowed[kind]
+    return ns.WeaponGroup(specID, slot).allowed[kind]
 end
 
 function ns.FilterWeaponSlots(specID, slots, loc, subclass)
     if not slots or (slots[1] ~= 16 and slots[1] ~= 17) or not rules[specID] then return slots end
     local spec = ns.WeaponSettings(specID)
-    if not spec.auto and not spec.manual then return slots end
     local kind = (loc == shield or loc == held) and loc or subclass
     if not slots[2] then return allows(specID, spec, slots[1], kind) and slots or nil end
     local mh, oh = allows(specID, spec, 16, kind), allows(specID, spec, 17, kind)

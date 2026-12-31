@@ -47,9 +47,9 @@ local function countStats(stats, keys)
     return count
 end
 
-local function statRank(link, profile, primary)
-    local p = profile.priority
-    local usePriority = profile.usePriority and p[1] and p[2] and p[3]
+local function statRank(link, priorities, primary)
+    local p = priorities.priority
+    local usePriority = priorities.usePriority and p[1] and p[2] and p[3]
     if not primary and not usePriority then return 0 end
     local stats = C_Item.GetItemStats(link)
     if not stats then return nil end
@@ -250,7 +250,7 @@ local function weaponPiece(item, slot, current)
 end
 
 local function recommendHands(results, hands, worn, profile, onlyLoot, followUp, weaponsOnly)
-    local ignored = profile.ignoredSlots
+    local ignored = ns.ActiveIgnoredSlots(profile)
     local mh, oh = worn[16], worn[17]
     if (mh and not mh.link) or (oh and not oh.link) then return end
     local twoHanded = mh and mh.both
@@ -451,6 +451,7 @@ end
 
 function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
     levels = levels or {}
+    local ignored = ns.ActiveIgnoredSlots(profile)
     local specID, primaryStat = ns.GetActiveSpec()
     local worn, results, pending = {}, {}, false
     for _, slot in ipairs(ns.slots) do
@@ -458,7 +459,7 @@ function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
         local link = GetInventoryItemLink("player", n)
         if link then worn[n] = gear(link, levels, specID, n) end
         if worn[n] and (n == 16 or n == 17) then
-            if profile.ignoredSlots[n] or profile.ignoredItems[GetInventoryItemID("player", n)] then
+            if ignored[n] or profile.ignoredItems[GetInventoryItemID("player", n)] then
                 worn[n].mismatch = false
             end
             worn[n].guid = C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(n))
@@ -476,6 +477,7 @@ function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
     local playerLevel = UnitLevel("player")
     local _, class, classID = UnitClass("player")
     local primary = primaryStats[primaryStat]
+    local priorities = ns.StatSettings(specID)
     local options, alternatives = {}, {}
     local hands = {[16] = {}, [17] = {}}
     local activeSet = worn[13] and worn[13].distinction and worn[14] and worn[14].distinction
@@ -509,14 +511,14 @@ function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
             if activeSet and not item.distinction then return end
         else
             if onlyLoot and not fresh then return end
-            chooseSlot(item, worn, profile.ignoredSlots)
+            chooseSlot(item, worn, ignored)
             if not item.slot then return end
         end
         -- Retry rather than suggest an unchecked weapon while spec data loads.
         if item.weapon and specID > 0 and not primary then pending = true return end
-        item.rank = statRank(link, profile, item.weapon and primary)
+        item.rank = statRank(link, priorities, item.weapon and primary)
         if not item.rank then pending = true return end
-        if item.rank < 0 and item.slot and profile.tierIgnoresPriority and ns.AdvancesTier(item, item.slot, worn) then
+        if item.rank < 0 and item.slot and priorities.tierIgnoresPriority and ns.AdvancesTier(item, item.slot, worn) then
             item.rank, item.tierException = 0, true
         end
         item.bag, item.index, item.bank = bag, slot, bag == nil
@@ -545,15 +547,15 @@ function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
         for _, link in ipairs(links) do consider(link) end
     end
     recommendHands(results, hands, worn, profile, onlyLoot, followUp, weaponsOnly)
-    if #options == 0 or not completeSet(options, worn, profile.ignoredSlots, results, onlyLoot) then
+    if #options == 0 or not completeSet(options, worn, ignored, results, onlyLoot) then
         for _, item in ipairs(alternatives) do
-            chooseSlot(item, worn, profile.ignoredSlots)
+            chooseSlot(item, worn, ignored)
             if item.slot and item.rank >= 0 then results[#results + 1] = item end
         end
     end
     table.sort(results, compare)
     if profile.onlyBest and #results > 1 then
-        results = bestUpgrades(results, worn, profile.ignoredSlots)
+        results = bestUpgrades(results, worn, ignored)
     end
     if onlyLoot and not weaponsOnly then return results, pending, worn end
     -- Keep one reminder per equipped item, even if an incompatible weapon
@@ -564,7 +566,7 @@ function ns.Scan(profile, levels, onlyLoot, followUp, weaponsOnly)
     for _, slot in ipairs(ns.slots) do
         local n = slot[1]
         local item = worn[n]
-        if item and item.link and (enhancements or item.mismatch) and not profile.ignoredSlots[n]
+        if item and item.link and (enhancements or item.mismatch) and not ignored[n]
             and not profile.ignoredItems[GetInventoryItemID("player", n)] then
             local missing, setting, retry, catalyst
             if enhancements then
