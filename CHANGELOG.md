@@ -1,4 +1,8 @@
 # Changelog
+## 1.2.1
+Added **Show Settings Button** under **Pop-up Options**, enabled by default.
+The settings header now shows addon version.
+
 ## 1.2.0
 Settings page overhaul, with new settings for chat added.
 Weapon choices and stat priorities are now saved per spec.

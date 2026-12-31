@@ -188,6 +188,34 @@ local function tooltip(row, second)
     GameTooltip:Show()
 end
 
+-- Create the cog only when requested, after the skin has placed its close button.
+local function createSettingsButton(frame)
+    local button = CreateFrame("Button", nil, frame)
+    button:SetSize(24, 24)
+    button:SetPoint("RIGHT", frame.CloseButton, "LEFT", -2, 0)
+    button:SetNormalAtlas("common-dropdown-a-button-settings-shadowless")
+    button:SetPushedAtlas("common-dropdown-a-button-settings-pressed-shadowless")
+    button:SetDisabledAtlas("common-dropdown-a-button-settings-disabled-shadowless")
+    button:SetScript("OnEnter", function(self)
+        self:SetNormalAtlas("common-dropdown-a-button-settings-hover-shadowless")
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("PvP Gear Checker Settings")
+        GameTooltip_AddNormalLine(GameTooltip, "/pvgc options")
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function(self)
+        self:SetNormalAtlas("common-dropdown-a-button-settings-shadowless")
+        GameTooltip:Hide()
+    end)
+    button:SetScript("OnClick", function()
+        if batch then return end
+        GameTooltip:Hide()
+        ns.Dismiss()
+        ns.OpenSettings()
+    end)
+    return button
+end
+
 local function draw(page)
     local items = popup.items
     local pages = math.ceil(#items / pageSize)
@@ -195,7 +223,15 @@ local function draw(page)
     popup.page = page
     local start = (page - 1) * pageSize
     local hasChecks = items[#items].missing ~= nil
-    local showIgnore = ns.GetProfile().showIgnoreButton == true
+    local profile = ns.GetProfile()
+    local showIgnore = profile.showIgnoreButton == true
+    if profile.showSettingsButton and not popup.settingsButton then
+        popup.settingsButton = createSettingsButton(popup)
+    end
+    if popup.settingsButton then
+        popup.settingsButton:SetShown(profile.showSettingsButton == true)
+        popup.settingsButton:SetEnabled(not batch)
+    end
     local extra = showIgnore and 82 or 0
     popup:SetWidth(430 + extra)
     popup.upgrades:Hide()

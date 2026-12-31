@@ -87,6 +87,12 @@ Settings = {
     RegisterCanvasLayoutCategory = function(frame) panel = frame return {} end,
     RegisterAddOnCategory = noop,
 }
+C_AddOns = {
+    GetAddOnMetadata = function(name, key)
+        assert(name == "PvPGearChecker" and key == "Version")
+        return "9.8.7"
+    end,
+}
 Enum = {BankType = {Character = 0}}
 SlashCmdList, hooksecurefunc = {}, noop
 C_SpecializationInfo = {
@@ -113,14 +119,19 @@ local function hover(name)
 end
 C_Item = {DoesItemExistByID = function() return false end}
 NORMAL_FONT_COLOR = {WrapTextInColorCode = function(_, text) return text end}
-local ns = {Changed = noop, UpdateMinimap = noop, OpenSkinPicker = noop, CloseSkinPicker = noop}
+local ns = {Changed = noop, UpdateMinimap = noop, CloseSkinPicker = noop}
+local skinOpens = 0
+function ns.OpenSkinPicker() skinOpens = skinOpens + 1 end
 for _, name in ipairs({"Core", "Weapons", "Environments", "Settings"}) do
     assert(loadfile(name .. ".lua"))("PvPGearChecker", ns)
 end
 
 panel:Show()
 local title, byline, minimap = visible("PvP Gear Checker"), visible("by Karvel"), visible("Show Minimap Button")
-assert(position(title, true) < position(byline, true) and position(byline, true) < position(minimap, true))
+local version = visible("· v9.8.7", "FontString")
+assert(position(title, true) < position(byline, true) and position(version) == position(byline))
+assert(position(byline, true) + byline:GetStringWidth() < position(version, true))
+assert(position(version, true) + version:GetStringWidth() < position(minimap, true) - minimap:GetWidth())
 assert(not find("Per spec"))
 local statToggle, slotToggle = "Use Stat Priority", "Ignore Specific Slots"
 local last = -1
@@ -134,13 +145,14 @@ end
 
 -- Each activity row has a non-clickable heading and aligned checkboxes.
 -- Additional Checks uses the full width independently of the activity grid.
-local function checkRow(row, left, right)
+local function checkRow(row, left, right, expected)
     local top = position(visible(row[1], "CheckButton"))
     for j, name in ipairs(row) do
         local box = visible(name, "CheckButton")
         local x = position(box, true)
         left[j] = left[j] or x
-        assert(position(box) == top and x == left[j] and box:GetChecked())
+        assert(position(box) == top and x == left[j], "Misaligned checkbox: " .. name)
+        assert(box:GetChecked() == (expected == nil or expected[j]), "Unexpected state: " .. name)
         assert(x >= right + 8, "Crowded checkbox: " .. name)
         right = x + box:GetWidth() + box:GetStringWidth()
         assert(right <= box.parent:GetWidth() - 8, "Overflowing label: " .. name)
@@ -188,22 +200,45 @@ assert(hover("Missing Gems"):find("empty sockets"))
 assert(hover("Missing Sockets"):find("socket added"))
 assert(hover(statToggle):find("optional third"))
 
-local popups = {"Pop-up Options", "Skin", "Show Ignore Button"}
+local settingsButton = "Show Settings Button"
+local popups = {"Pop-up Options", "Skin", "Show Ignore Button", settingsButton}
 for _, name in ipairs(popups) do visible(name) end
 assert(not find("Chat Options") and not find("Compact Chat Messages"))
 local best = "Show Best Upgrades Only"
+local skin = visible("Skin", "Button")
+local mode = skin.relative
+assert(mode.kind == "DropdownButton" and mode.choices.Chat and mode.choices["Pop-up"])
+assert(position(skin) == position(mode) and position(skin, true) >= position(mode, true) + mode:GetWidth() + 4)
+assert(position(skin, true) + skin:GetWidth() <= skin.parent:GetWidth())
+assert(position(skin) + skin:GetHeight() < position(visible("Pop-up Options")))
+skin:OnClick()
+assert(skinOpens == 1)
+local optionColumns = {position(visible("Missing Enchants"), true)}
+local popupRow = {best, "Show Ignore Button", settingsButton}
+local optionTop = checkRow(popupRow, optionColumns, 0, {true, false, true})
+assert(ns.GetProfile().showSettingsButton and visible(settingsButton):GetChecked())
+assert(hover(settingsButton):lower():find("settings"))
+tick(settingsButton, nil)
+panel:OnRefresh()
+assert(ns.GetProfile().showSettingsButton == false and not visible(settingsButton):GetChecked())
+tick(settingsButton, true)
+panel:OnRefresh()
+assert(ns.GetProfile().showSettingsButton and visible(settingsButton):GetChecked())
 tick(best, false)
 local checksTop = position(visible("Checks"))
 options.Chat()
 assert(ns.GetProfile().mode == "chat" and position(visible("Checks")) == checksTop)
 assert(position(visible("Chat Options")) < position(visible(best)) and position(visible(best)) < checksTop)
 for _, name in ipairs(popups) do assert(not find(name), name .. " still visible in chat mode") end
-assert(not visible(best):GetChecked() and not visible("Compact Chat Messages"):GetChecked())
+assert(checkRow({best, "Compact Chat Messages"}, optionColumns, 0, {false, false}) == optionTop)
 tick(best, true)
 tick("Compact Chat Messages", true)
 assert(ns.GetProfile().simplifyOutputs)
 options["Pop-up"]()
 for _, name in ipairs(popups) do visible(name) end
+assert(checkRow(popupRow, optionColumns, 0, {true, false, true}) == optionTop)
+visible("Skin"):OnClick()
+assert(skinOpens == 2)
 assert(not find("Chat Options") and not find("Compact Chat Messages") and visible(best):GetChecked())
 options.Chat()
 panel:OnRefresh()
@@ -299,11 +334,14 @@ assert(not visible(statToggle):GetChecked() and not find("First") and not find("
 assert(position(weapons) == closedTop and ns.StatSettings().tierIgnoresPriority)
 assert(not visible("Custom Weapon Types"):GetChecked())
 assert(visible("Show Minimap Button"):GetChecked() and visible("Show Ignore Button"):GetChecked())
+assert(visible(settingsButton):GetChecked())
+tick(settingsButton, false)
 assert(visible("Head"):GetChecked() and not visible("2v2s"):GetChecked())
 staleChoice()
 assert(ns.StatSettings().priority[3] == "none" and ns.StatSettings(62).priority[3] == "mastery")
 spec = 1
 panel:OnEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
+assert(not ns.GetProfile().showSettingsButton and not visible(settingsButton):GetChecked())
 assert(visible(statToggle):GetChecked() and not visible("Prioritise Tier Bonuses"):GetChecked())
 assert(visible("Custom Weapon Types"):GetChecked() and main.enabled and main.selectionText() == "Daggers")
 assert(ns.GetProfile().ignoredItems[271503])
@@ -354,6 +392,7 @@ spec = 0
 ns.GetProfile()
 spec = 2
 assert(ns.GetProfile() == fire and ns.StatSettings().priority[1] == "haste" and ns.StatSettings().priority[3] == "none")
+assert(fire.showSettingsButton == true)
 panel:OnRefresh()
 assert(toggle:GetChecked() and visible("Chest"):GetChecked() and not visible("Head"):GetChecked())
 spec = 1

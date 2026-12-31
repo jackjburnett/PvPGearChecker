@@ -1,4 +1,4 @@
-local _, ns = ...
+local addonName, ns = ...
 
 local panel = CreateFrame("Frame")
 panel:Hide()
@@ -354,6 +354,12 @@ local function buildPanel()
     local author = canvas:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     author:SetPoint("LEFT", title, "RIGHT", 8, -1)
     author:SetText("by Karvel")
+    local version = C_AddOns.GetAddOnMetadata(addonName, "Version")
+    if version and version ~= "" then
+        local versionText = canvas:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        versionText:SetPoint("LEFT", author, "RIGHT", 5, 0)
+        versionText:SetText("· v" .. version)
+    end
     local minimap = checkbox("Show Minimap Button", 0, 6, function(checked)
         ns.GetProfile().showMinimap = checked
         ns.UpdateMinimap()
@@ -361,35 +367,55 @@ local function buildPanel()
     minimap:ClearAllPoints()
     minimap:SetPoint("TOPRIGHT", canvas, "TOPRIGHT", -14 - minimap.Text:GetStringWidth(), -6)
 
+    label("Show upgrades in", 12, 46, "GameFontHighlight", canvas)
+    local mode = dropdown(139, 39, 136, canvas)
+    local skin = CreateFrame("Button", nil, canvas, "UIPanelButtonTemplate")
+    skin:SetPoint("LEFT", mode, "RIGHT", 10, 0)
+    skin:SetSize(80, 24)
+    skin:SetText("Skin")
+    skin:SetScript("OnClick", ns.OpenSkinPicker)
+
     -- Both alert modes use the same best-upgrade checkbox.
     local headerHeight, optionsHeight = 76, 64
     local options = CreateFrame("Frame", nil, canvas)
     options:SetPoint("TOPLEFT", 0, -headerHeight)
     options:SetSize(width, optionsHeight)
     local optionsTitle = heading("Pop-up Options", 0, options)
-    local skin = CreateFrame("Button", nil, options, "UIPanelButtonTemplate")
-    skin:SetPoint("TOPLEFT", 12, -25)
-    skin:SetSize(110, 24)
-    skin:SetText("Skin")
-    skin:SetScript("OnClick", ns.OpenSkinPicker)
-    local showIgnore = checkbox("Show Ignore Button", 146, 25, function(checked)
-        ns.GetProfile().showIgnoreButton = checked
-    end, options)
-    local simplify = checkbox("Compact Chat Messages", 8, 25, function(checked)
-        ns.GetProfile().simplifyOutputs = checked
-    end, options)
-    local onlyBest = checkbox("Show Best Upgrades Only", 358, 25, function(checked)
+    local onlyBest = checkbox("Show Best Upgrades Only", 8, 25, function(checked)
         ns.GetProfile().onlyBest = checked
-    end, options)
+    end, options, GameFontNormalSmall)
     tooltip(onlyBest,
         "Show the best upgrade for each slot in pop-up and chat alerts. Additional checks stay visible.")
-    local function showOptions(mode)
-        local chat = mode == "chat"
+    local showIgnore = checkbox("Show Ignore Button", 216, 25, function(checked)
+        ns.GetProfile().showIgnoreButton = checked
+    end, options, GameFontNormalSmall)
+    local showSettings = checkbox("Show Settings Button", 424, 25, function(checked)
+        ns.GetProfile().showSettingsButton = checked or false
+    end, options, GameFontNormalSmall)
+    tooltip(showSettings, "Add a cog beside the close button on gear alerts. Click it to open these settings.")
+    local simplify = checkbox("Compact Chat Messages", 216, 25, function(checked)
+        ns.GetProfile().simplifyOutputs = checked
+    end, options, GameFontNormalSmall)
+    local function showOptions(value)
+        local chat = value == "chat"
         optionsTitle:SetText(chat and "Chat Options" or "Pop-up Options")
         skin:SetShown(not chat)
         showIgnore:SetShown(not chat)
+        showSettings:SetShown(not chat)
         simplify:SetShown(chat)
     end
+    mode:SetupMenu(function(_, root)
+        local function selected(value)
+            return ns.GetProfile().mode == value
+        end
+        local function choose(value)
+            ns.GetProfile().mode = value
+            showOptions(value)
+            ns.Changed()
+        end
+        root:CreateRadio("Pop-up", selected, choose, "popup")
+        root:CreateRadio("Chat", selected, choose, "chat")
+    end)
 
     content = CreateFrame("Frame", nil, canvas)
     content:SetPoint("TOPLEFT", 0, -headerHeight - optionsHeight)
@@ -415,21 +441,6 @@ local function buildPanel()
         content:SetHeight(weaponsTop + lower:GetHeight())
         canvas:SetHeight(headerHeight + optionsHeight + content:GetHeight())
     end
-
-    label("Show upgrades in", 12, 46, "GameFontHighlight", canvas)
-    local mode = dropdown(139, 39, 136, canvas)
-    mode:SetupMenu(function(_, root)
-        local function selected(value)
-            return ns.GetProfile().mode == value
-        end
-        local function choose(value)
-            ns.GetProfile().mode = value
-            showOptions(value)
-            ns.Changed()
-        end
-        root:CreateRadio("Pop-up", selected, choose, "popup")
-        root:CreateRadio("Chat", selected, choose, "chat")
-    end)
 
     heading("Checks", 0)
     label("Check for PvP upgrades in:", 12, checksTop)
@@ -477,6 +488,7 @@ local function buildPanel()
         ignoreSlots:SetChecked(profile.ignoreSpecificSlots)
         minimap:SetChecked(profile.showMinimap == true)
         showIgnore:SetChecked(profile.showIgnoreButton == true)
+        showSettings:SetChecked(profile.showSettingsButton == true)
         simplify:SetChecked(profile.simplifyOutputs == true)
         onlyBest:SetChecked(profile.onlyBest)
         loot:SetChecked(profile.newLoot)
@@ -514,11 +526,15 @@ end)
 local category = Settings.RegisterCanvasLayoutCategory(panel, "PvP Gear Checker")
 Settings.RegisterAddOnCategory(category)
 
+function ns.OpenSettings()
+    return Settings.OpenToCategory(category:GetID())
+end
+
 SLASH_PVPGEARCHECKER1 = "/pvgc"
 SlashCmdList.PVPGEARCHECKER = function(message)
     local command = (message or ""):lower():match("^%s*(%S*)%s*$")
     if command == "" or command == "check" then return ns.Check("manual") end
-    if command == "options" then return Settings.OpenToCategory(category:GetID()) end
+    if command == "options" then return ns.OpenSettings() end
     if command == "skin" then return ns.OpenSkinPicker() end
     print("Use /pvgc to check gear, /pvgc options for settings or /pvgc skin to choose a skin.")
 end

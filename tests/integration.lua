@@ -12,7 +12,7 @@ function CreateFrame(_, name, _, template)
     end
     return f
 end
-for key in ("SetWidth SetSize SetHeight SetPoint GetPoint SetItem SetWordWrap SetJustifyH SetAllPoints " ..
+for key in ("SetWidth SetSize SetHeight GetPoint SetItem SetWordWrap SetJustifyH SetAllPoints " ..
     "EnableMouse RegisterForDrag SetFrameStrata SetClampedToScreen SetMovable StartMoving StopMovingOrSizing " ..
     "SetBackdrop ClearAllPoints Raise SetDefaultText GenerateMenu SetupMenu SetItemButtonTexture HookScript"):gmatch("%w+") do
     widget[key] = noop
@@ -22,6 +22,12 @@ widget.RegisterUnitEvent = widget.RegisterEvent
 function widget:UnregisterEvent(event) self.events[event] = nil end
 function widget:UnregisterAllEvents() self.events = {} end
 function widget:SetScript(name, fn) self[name] = fn end
+function widget:SetPoint(point, relative, anchor)
+    self.point, self.relative, self.anchor = point, relative, anchor
+end
+function widget:SetNormalAtlas(name) self.normalAtlas = name end
+function widget:SetPushedAtlas(name) self.pushedAtlas = name end
+function widget:SetDisabledAtlas(name) self.disabledAtlas = name end
 function widget:SetText(s) self.text = s end
 function widget:GetStringHeight() return 12 end
 function widget:SetEnabled(value) self.enabled = value end
@@ -61,7 +67,8 @@ SettingsPanel:Hide()
 NORMAL_FONT_COLOR = {WrapTextInColorCode = function(_, text) return text end}
 GREEN_FONT_COLOR, RED_FONT_COLOR = NORMAL_FONT_COLOR, {GetRGB = noop}
 UIErrorsFrame = {AddMessage = function() errors = errors + 1 end}
-GameTooltip = {IsOwned = noop, Hide = noop}
+GameTooltip = {IsOwned = noop, SetOwner = noop, SetText = widget.SetText, Show = widget.Show, Hide = widget.Hide}
+function GameTooltip_AddNormalLine(tip, text) tip.hint = text end
 function tContains(list, value) for _, v in ipairs(list) do if v == value then return true end end end
 function strsplit(_, value)
     local parts = {}
@@ -259,6 +266,7 @@ fire("PLAYER_REGEN_ENABLED")
 flush()
 local popup = PvPGearCheckerPopup
 local row = popup.rows[1]
+assert(profile.showSettingsButton and popup.settingsButton:IsShown() and not row.ignore:IsShown())
 assert(popup:IsShown() and row.action.text == "Equip 1/2" and not row.finish.enabled)
 off.locked = true
 row.action:OnClick()
@@ -295,13 +303,32 @@ combat = false
 fire("PLAYER_REGEN_ENABLED")
 flush()
 assert(popup:IsShown() and row.item.link == top.link)
+-- Each skin has its own close button. The cog must follow the active one,
+-- including a cached Blizzard frame when a provider is unavailable.
 profile.skin = "dialog"
 ns.RefreshPopupSkin()
 assert(not popup:IsShown() and PvPGearCheckerPopup_dialog:IsShown())
+assert(PvPGearCheckerPopup_dialog.settingsButton.relative == PvPGearCheckerPopup_dialog.CloseButton)
 profile.skin = "elvui"
 ns.RefreshPopupSkin()
 assert(popup:IsShown() and not PvPGearCheckerPopup_dialog:IsShown())
 profile.skin = nil
+do
+    local cog = popup.settingsButton
+    assert(cog:IsShown() and cog.enabled and cog.relative == popup.CloseButton)
+    assert(cog.point == "RIGHT" and cog.anchor == "LEFT")
+    local normal = cog.normalAtlas
+    cog:OnEnter()
+    assert(GameTooltip.shown and GameTooltip.hint == "/pvgc options" and cog.normalAtlas ~= normal)
+    cog:OnLeave()
+    assert(not GameTooltip.shown and cog.normalAtlas == normal)
+    opened = nil
+    cog:OnClick()
+    assert(opened == 19 and not popup:IsShown() and not popup.items and worn[16] == old)
+    profile.showSettingsButton = false
+    slash("")
+    assert(popup:IsShown() and popup.settingsButton == cog and not cog:IsShown())
+end
 popup:Hide()
 assert(not popup.items)
 
@@ -579,6 +606,7 @@ do
     profile.onlyBest = false
     slash("")
     assert(#popup.items == 4 and not popup.equipAll:IsShown())
+    profile.showSettingsButton = true
     bag = {lesser, head, shoulder, chest, feet, gloves, back}
     slash("")
     expectAll(6)
@@ -588,12 +616,19 @@ do
     assert(popup.page == 2 and popup.checks:IsShown())
     assert(popup.rows[3].top > popup.equipAll.top and popup.equipAll.top > popup.checks.top)
     expectAll(6)
+    assert(popup.settingsButton:IsShown() and popup.settingsButton.enabled)
     popup.equipAll:OnClick()
+    assert(not popup.settingsButton.enabled)
+    opened = nil
+    popup.settingsButton:OnClick()
+    assert(not opened and popup:IsShown())
     flush()
     assert(worn[1] == head and bag[1] == lesser and worn[3] == shoulder and worn[5] == chest)
     assert(worn[8] == feet and worn[10] == gloves and worn[15] == back and not worn[6])
     assert(popup:IsShown() and #popup.items == 2 and not popup.equipAll:IsShown())
     assert(popup.items[1].bank and popup.items[2].missing == "Missing 2 gems")
+    assert(popup.settingsButton.enabled)
+    profile.showSettingsButton = false
     ns.Dismiss()
     ns.GetDB().bank = {}
     profile.onlyBest = true

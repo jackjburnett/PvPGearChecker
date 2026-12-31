@@ -42,6 +42,7 @@ function ns.GetProfile()
     local profile = db.profiles[key]
     if profile.newLoot == nil then profile.newLoot = true end
     if profile.onlyBest == nil then profile.onlyBest = true end
+    if profile.showSettingsButton == nil then profile.showSettingsButton = true end
     profile.ignoredSlots = profile.ignoredSlots or {}
     if profile.ignoreSpecificSlots == nil then
         -- Older profiles can contain unchecked entries as well as active ones.
